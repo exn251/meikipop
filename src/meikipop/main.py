@@ -92,6 +92,7 @@ def run_gui():
     shared_state.ocr_queue.put(None)
     shared_state.hit_scan_queue.trigger()
     shared_state.lookup_queue.put(None)
+    lookup.close()
     sys.exit(exit_code)
 
 

@@ -34,6 +34,16 @@ class MeikiPaths:
     def dictionary_path(self):
         """Location of dictionary.pkl"""
         return os.path.join(self.data_dir, 'dictionary.pkl')
+
+    @property
+    def hoshidicts_dir(self):
+        """Directory storing imported HoshiDicts dictionaries"""
+        return os.path.join(self.data_dir, 'hoshidicts')
+
+    @property
+    def dictionaries_manifest_path(self):
+        """Full path to dictionaries.json manifest"""
+        return os.path.join(self.data_dir, 'dictionaries.json')
     
     @property
     def cache_dir(self):

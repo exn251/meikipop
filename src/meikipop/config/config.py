@@ -1,5 +1,6 @@
 # meikipop/config/config.py
 import configparser
+import json
 import logging
 import os
 import sys
@@ -23,6 +24,23 @@ if IS_WAYLAND:
 
 CONFIG_PATH = paths.config_path
 DICT_PATH = paths.dictionary_path
+HOSHIDICTS_DIR = paths.hoshidicts_dir
+DICTIONARIES_MANIFEST_PATH = paths.dictionaries_manifest_path
+
+MAIN_DICT_ID = "main-pkl"
+MAIN_DICT_NAME = "Main Dictionary"
+VALID_DICT_KINDS = ("pkl", "term", "freq", "pitch", "kanji")
+
+
+def default_main_dict_entry() -> dict:
+    return {
+        "id": MAIN_DICT_ID,
+        "name": MAIN_DICT_NAME,
+        "kind": "pkl",
+        "path": DICT_PATH,
+        "enabled": True,
+        "revision": "",
+    }
 
 class Config:
     _instance = None
@@ -94,10 +112,52 @@ class Config:
                 setattr(self, key, val)
 
         self.is_enabled = True
+        self.dictionaries = self._load_dictionaries()
         if found:
             logger.info(f"Configuration loaded from '{CONFIG_PATH}'.")
         else:
             logger.info(f"No configuration found at '{CONFIG_PATH}'. A new one will be created with default values.")
+
+    def _load_dictionaries(self) -> list[dict]:
+        items: list[dict] = []
+        if os.path.isfile(DICTIONARIES_MANIFEST_PATH):
+            try:
+                with open(DICTIONARIES_MANIFEST_PATH, 'r', encoding='utf-8') as f:
+                    raw = json.load(f)
+                if isinstance(raw, list):
+                    for entry in raw:
+                        if not isinstance(entry, dict):
+                            continue
+                        dict_id = str(entry.get("id", "")).strip()
+                        name = str(entry.get("name", "")).strip()
+                        kind = str(entry.get("kind", "")).strip()
+                        path = str(entry.get("path", "")).strip()
+                        if not dict_id or not name or kind not in VALID_DICT_KINDS:
+                            continue
+                        if dict_id == MAIN_DICT_ID:
+                            path = DICT_PATH
+                            kind = "pkl"
+                        items.append({
+                            "id": dict_id,
+                            "name": name,
+                            "kind": kind,
+                            "path": path,
+                            "enabled": bool(entry.get("enabled", True)),
+                            "revision": str(entry.get("revision", "") or ""),
+                        })
+            except Exception as e:
+                logger.warning(f"Failed to load dictionary manifest '{DICTIONARIES_MANIFEST_PATH}': {e}")
+
+        if not any(d["id"] == MAIN_DICT_ID for d in items):
+            items.insert(0, default_main_dict_entry())
+
+        return items
+
+    def save_dictionaries(self):
+        os.makedirs(os.path.dirname(DICTIONARIES_MANIFEST_PATH), exist_ok=True)
+        with open(DICTIONARIES_MANIFEST_PATH, 'w', encoding='utf-8') as f:
+            json.dump(self.dictionaries, f, ensure_ascii=False, indent=2)
+        logger.info(f"Dictionary manifest saved to '{DICTIONARIES_MANIFEST_PATH}'.")
 
     def save(self):
         parser = configparser.ConfigParser()
@@ -109,6 +169,7 @@ class Config:
 
         with open(CONFIG_PATH, 'w', encoding='utf-8') as f:
             parser.write(f)
+        self.save_dictionaries()
         logger.info(f"Settings saved to '{CONFIG_PATH}'.")
 
 

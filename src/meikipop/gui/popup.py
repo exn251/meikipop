@@ -1,4 +1,5 @@
 # meikipop/gui/popup.py
+import html
 import logging
 import threading
 from typing import List, Optional
@@ -8,7 +9,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QCursor, QFont, QFontMetrics, QFontInfo
 from PyQt6.QtWidgets import QWidget, QVBoxLayout, QLabel, QFrame, QApplication, QScrollArea
 
-from meikipop.config.config import config, IS_MACOS
+from meikipop.config.config import config, IS_MACOS, MAIN_DICT_NAME
 from meikipop.dictionary.lookup import DictionaryEntry, KanjiEntry
 from meikipop.gui.magpie_manager import magpie_manager
 
@@ -325,33 +326,91 @@ class Popup(QWidget):
                 header_html += f' <span style="color:{config.color_foreground}; font-size:{config.font_size_definitions - 2}px; opacity:0.6;">#{entry.freq}</span>'
             def_text_parts_calc = []
             def_text_parts_html = []
-            for idx, sense in enumerate(entry.senses):
-                glosses = sense.get('glosses', [])
-                glosses_str = ""
-                if glosses:
-                    glosses_str = ", ".join(glosses) if config.show_all_glosses else sense.get('glosses')[0]
-                pos_list  = sense.get('pos', [])
-                tags_list = sense.get('tags', [])
-                sense_calc = f"({idx + 1})" if config.show_all_glosses else ""
-                sense_html = f"<b>({idx + 1})</b> " if config.show_all_glosses else ""
-                if config.show_pos and pos_list:
-                    pos_str = f' ({", ".join(pos_list)})'
-                    sense_calc += pos_str
-                    sense_html += f'<span style="color:{config.color_foreground}; opacity:0.7;"><i>{pos_str}</i></span> '
-                if config.show_tags and tags_list:
-                    tags_str = f' [{", ".join(tags_list)}]'
-                    sense_calc += tags_str
-                    sense_html += f'<span style="color:{config.color_foreground}; font-size:{config.font_size_definitions - 2}px; opacity:0.7;">{tags_str}</span> '
-                sense_calc += glosses_str
-                sense_html += glosses_str
-                def_text_parts_calc.append(sense_calc)
-                def_text_parts_html.append(sense_html)
 
-            if config.compact_mode:
+            # Group consecutive/same-dict senses in order of appearance
+            dict_groups = []
+            group_index = {}
+            for sense in entry.senses:
+                d_name = str(sense.get('dict_name') or MAIN_DICT_NAME)
+                if d_name not in group_index:
+                    group_index[d_name] = len(dict_groups)
+                    dict_groups.append((d_name, []))
+                dict_groups[group_index[d_name]][1].append(sense)
+
+            show_dict_headers = (
+                len(dict_groups) > 1
+                or (len(dict_groups) == 1 and dict_groups[0][0] != MAIN_DICT_NAME)
+            )
+
+            for g_idx, (d_name, group_senses) in enumerate(dict_groups):
+                if show_dict_headers:
+                    escaped_name = html.escape(d_name)
+                    label_text = f"{d_name}:"
+                    header_line = f'<b>{escaped_name}:</b>'
+                    if g_idx > 0 and config.compact_mode:
+                        def_text_parts_html.append(f'<br>{header_line}')
+                    else:
+                        def_text_parts_html.append(header_line)
+                    def_text_parts_calc.append(label_text)
+
+                total_gloss_count = sum(len(s.get('glosses', [])) for s in group_senses)
+                is_non_main = (d_name != MAIN_DICT_NAME)
+
+                for idx, sense in enumerate(group_senses):
+                    glosses = sense.get('glosses', [])
+                    glosses_str = ""
+                    if glosses:
+                        raw_glosses = glosses if config.show_all_glosses else [glosses[0]]
+                        glosses_str = ", ".join(str(g) for g in raw_glosses)
+                    glosses_html = html.escape(glosses_str).replace("\n", "<br>")
+                    pos_list = sense.get('pos', [])
+                    tags_list = sense.get('tags', [])
+                    if is_non_main:
+                        show_num = config.show_all_glosses and (len(group_senses) > 1 or total_gloss_count > 1)
+                    else:
+                        show_num = config.show_all_glosses
+                    sense_calc = f"({idx + 1})" if show_num else ""
+                    sense_html = f"<b>({idx + 1})</b> " if show_num else ""
+                    if config.show_pos and pos_list:
+                        pos_str = f' ({", ".join(pos_list)})'
+                        sense_calc += pos_str
+                        sense_html += f'<span style="color:{config.color_foreground}; opacity:0.7;"><i>{html.escape(pos_str)}</i></span> '
+                    if config.show_tags and tags_list:
+                        tags_str = f' [{", ".join(tags_list)}]'
+                        sense_calc += tags_str
+                        sense_html += f'<span style="color:{config.color_foreground}; font-size:{config.font_size_definitions - 2}px; opacity:0.7;">{html.escape(tags_str)}</span> '
+                    if "\n" in glosses_str:
+                        for line in glosses_str.split("\n"):
+                            def_text_parts_calc.append(line)
+                    else:
+                        sense_calc += glosses_str
+                        def_text_parts_calc.append(sense_calc)
+                    sense_html += glosses_html
+                    def_text_parts_html.append(sense_html)
+
+            if config.compact_mode and not show_dict_headers:
                 separator = "; "
                 full_def_text_html = separator.join(def_text_parts_html)
                 def_ratio = len(separator.join(def_text_parts_calc)) / self.def_chars_per_line
                 max_ratio = max(max_ratio, def_ratio)
+            elif config.compact_mode and show_dict_headers:
+                # Keep senses compact on lines under each bold dict sub-header
+                full_lines = []
+                cur_line = []
+                for part_html in def_text_parts_html:
+                    if part_html.startswith('<b>') and part_html.endswith(':</b>') or part_html.startswith('<br><b>'):
+                        if cur_line:
+                            full_lines.append("; ".join(cur_line))
+                            cur_line = []
+                        full_lines.append(part_html)
+                    else:
+                        cur_line.append(part_html)
+                if cur_line:
+                    full_lines.append("; ".join(cur_line))
+                full_def_text_html = " ".join(full_lines).replace(" <br>", "<br>")
+                for def_text_calc in def_text_parts_calc:
+                    def_ratio = len(def_text_calc) / self.def_chars_per_line
+                    max_ratio = max(max_ratio, def_ratio)
             else:
                 separator = "<br>"
                 full_def_text_html = separator.join(def_text_parts_html)
@@ -359,7 +418,7 @@ class Popup(QWidget):
                     def_ratio = len(def_text_calc) / self.def_chars_per_line
                     max_ratio = max(max_ratio, def_ratio)
 
-            definitions_html_final = f'{" " if config.compact_mode else "<br>"}<span style="font-size:{config.font_size_definitions}px;">{full_def_text_html}</span>'
+            definitions_html_final = f'{" " if (config.compact_mode and not show_dict_headers) else "<br>"}<span style="font-size:{config.font_size_definitions}px;">{full_def_text_html}</span>'
             all_html_parts.append(f"{header_html}{definitions_html_final}")
 
         min_content_width = min(200, self.max_content_width)

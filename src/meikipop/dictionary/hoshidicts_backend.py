@@ -16,17 +16,21 @@ class HoshiDictsError(RuntimeError):
 
 
 def _find_default_worker_exe() -> Path:
+    candidates: list[Path] = []
+    exe_names = ("hd_worker.exe",) if sys.platform == "win32" else ("hd_worker", "hd_worker.exe")
+
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        meipass = Path(sys._MEIPASS)
+        for name in exe_names:
+            candidates.append(meipass / "native" / "bin" / name)
+            candidates.append(meipass / name)
+
     repo_root = Path(__file__).resolve().parents[3]
-    candidates = [
-        repo_root / "native" / "bin" / "hd_worker.exe",
-        repo_root / "build" / "hd_worker" / "Release" / "hd_worker.exe",
-    ]
-    if sys.platform != "win32":
-        candidates = [
-            repo_root / "native" / "bin" / "hd_worker",
-            repo_root / "build" / "hd_worker" / "hd_worker",
-            *candidates,
-        ]
+    for name in exe_names:
+        candidates.append(repo_root / "native" / "bin" / name)
+        candidates.append(repo_root / "build" / "hd_worker" / "Release" / name)
+        candidates.append(repo_root / "build" / "hd_worker" / name)
+
     for path in candidates:
         if path.is_file():
             return path

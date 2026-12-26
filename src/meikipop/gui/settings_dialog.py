@@ -1,16 +1,80 @@
 # meikipop/gui/settings_dialog.py
-from PyQt6.QtCore import Qt
+import os
+import re
+import shutil
+import uuid
+from pathlib import Path
+
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtGui import QColor, QIcon, QFontDatabase, QKeySequence
 from PyQt6.QtWidgets import (QWidget, QDialog, QFormLayout, QComboBox,
                              QSpinBox, QCheckBox, QPushButton, QColorDialog, QVBoxLayout, QHBoxLayout,
                              QGroupBox, QDialogButtonBox, QLabel, QSlider, QDoubleSpinBox,
-                             QTabWidget, QSizePolicy, QFontComboBox)
+                             QTabWidget, QSizePolicy, QFontComboBox, QListWidget, QListWidgetItem,
+                             QFileDialog, QMessageBox, QProgressBar)
 
-from meikipop.dictionary.lookup import Lookup
-from meikipop.config.config import config, APP_NAME, IS_WINDOWS, IS_MACOS
+from meikipop.dictionary.lookup import Lookup, resolve_hoshi_dict_path
+from meikipop.dictionary.hoshidicts_backend import HoshiDictsBackend
+from meikipop.config.config import config, APP_NAME, IS_WINDOWS, IS_MACOS, HOSHIDICTS_DIR, MAIN_DICT_ID
 from meikipop.gui.input import InputLoop
 from meikipop.gui.popup import Popup
 from meikipop.ocr.ocr import OcrProcessor
+
+
+def _slugify_dict_name(name: str) -> str:
+    slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", name).strip("-_").lower()
+    return slug or "dict"
+
+
+def _unique_dict_dir(base_dir: str, raw_name: str) -> str:
+    os.makedirs(base_dir, exist_ok=True)
+    slug = _slugify_dict_name(raw_name)
+    candidate = os.path.join(base_dir, slug)
+    counter = 2
+    while os.path.exists(candidate):
+        candidate = os.path.join(base_dir, f"{slug}-{counter}")
+        counter += 1
+    return candidate
+
+
+def _detect_dict_kind(resp: dict) -> str:
+    counts = resp.get("counts") or {}
+    terms = int(counts.get("terms", 0) or 0)
+    has_freq = bool(counts.get("has_freq", False))
+    has_pitch = bool(counts.get("has_pitch", False))
+    if terms > 0:
+        return "term"
+    if has_freq:
+        return "freq"
+    if has_pitch:
+        return "pitch"
+    return "kanji"
+
+
+class DictImportWorker(QThread):
+    finished_ok = pyqtSignal(dict, str, str)
+    failed = pyqtSignal(str)
+
+    def __init__(self, zip_path: str, output_dir: str):
+        super().__init__()
+        self.zip_path = zip_path
+        self.output_dir = output_dir
+
+    def run(self):
+        backend = HoshiDictsBackend()
+        try:
+            resp = backend.import_zip(self.zip_path, self.output_dir, low_ram=True)
+            if not resp.get("ok"):
+                self.failed.emit(str(resp.get("error") or "Import failed."))
+                return
+            self.finished_ok.emit(resp, self.zip_path, self.output_dir)
+        except Exception as e:
+            self.failed.emit(str(e))
+        finally:
+            try:
+                backend.close()
+            except Exception:
+                pass
 
 THEMES = {
     "Nazeka": {
@@ -508,10 +572,58 @@ class SettingsDialog(QDialog):
         self.tab_appearance_layout.addWidget(color_group)
         self.tab_appearance_layout.addStretch()
 
+        # ==========================================
+        # TAB 4: Dictionaries
+        # ==========================================
+        self.tab_dictionaries = QWidget()
+        self.tab_dictionaries_layout = QVBoxLayout(self.tab_dictionaries)
+
+        self._import_worker: DictImportWorker | None = None
+
+        dict_info_label = QLabel(
+            "Drag order via Move Up / Move Down. Higher entries have higher display priority."
+        )
+        dict_info_label.setWordWrap(True)
+        self.tab_dictionaries_layout.addWidget(dict_info_label)
+
+        self.dict_list_widget = QListWidget()
+        self.dict_list_widget.currentRowChanged.connect(self._update_dict_buttons)
+        self.tab_dictionaries_layout.addWidget(self.dict_list_widget)
+
+        dict_btn_row = QHBoxLayout()
+        self.import_dict_btn = QPushButton("Import Yomitan .zip...")
+        self.import_dict_btn.clicked.connect(self._import_dict_zip)
+        self.move_up_btn = QPushButton("Move Up")
+        self.move_up_btn.clicked.connect(self._move_dict_up)
+        self.move_down_btn = QPushButton("Move Down")
+        self.move_down_btn.clicked.connect(self._move_dict_down)
+        self.remove_dict_btn = QPushButton("Remove")
+        self.remove_dict_btn.clicked.connect(self._remove_selected_dict)
+
+        dict_btn_row.addWidget(self.import_dict_btn)
+        dict_btn_row.addStretch()
+        dict_btn_row.addWidget(self.move_up_btn)
+        dict_btn_row.addWidget(self.move_down_btn)
+        dict_btn_row.addWidget(self.remove_dict_btn)
+        self.tab_dictionaries_layout.addLayout(dict_btn_row)
+
+        self.dict_status_label = QLabel("")
+        self.dict_status_label.setWordWrap(True)
+        self.tab_dictionaries_layout.addWidget(self.dict_status_label)
+
+        self.dict_progress_bar = QProgressBar()
+        self.dict_progress_bar.setRange(0, 0)
+        self.dict_progress_bar.setVisible(False)
+        self.tab_dictionaries_layout.addWidget(self.dict_progress_bar)
+
+        self._populate_dict_list()
+        self._update_dict_buttons()
+
         # Add tabs to main layout
         self.tabs.addTab(self.tab_general, "General")
         self.tabs.addTab(self.tab_content, "Popup Content")
         self.tabs.addTab(self.tab_appearance, "Popup Appearance")
+        self.tabs.addTab(self.tab_dictionaries, "Dictionaries")
         main_layout.addWidget(self.tabs)
 
         # Buttons
@@ -607,6 +719,161 @@ class SettingsDialog(QDialog):
             self._update_color_buttons()
             self._mark_as_custom()
 
+    def _make_dict_list_item(self, entry: dict) -> QListWidgetItem:
+        name = str(entry.get("name", "")).strip()
+        kind = str(entry.get("kind", "")).strip()
+        item = QListWidgetItem(f"{name}  [{kind}]")
+        item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+        item.setCheckState(Qt.CheckState.Checked if entry.get("enabled", True) else Qt.CheckState.Unchecked)
+        item.setData(Qt.ItemDataRole.UserRole, dict(entry))
+        return item
+
+    def _populate_dict_list(self):
+        self.dict_list_widget.clear()
+        for entry in getattr(config, "dictionaries", []) or []:
+            self.dict_list_widget.addItem(self._make_dict_list_item(entry))
+        if self.dict_list_widget.count() > 0:
+            self.dict_list_widget.setCurrentRow(0)
+
+    def _collect_dict_entries(self) -> list[dict]:
+        result: list[dict] = []
+        for i in range(self.dict_list_widget.count()):
+            item = self.dict_list_widget.item(i)
+            data = dict(item.data(Qt.ItemDataRole.UserRole) or {})
+            data["enabled"] = item.checkState() == Qt.CheckState.Checked
+            result.append(data)
+        return result
+
+    def _update_dict_buttons(self):
+        row = self.dict_list_widget.currentRow()
+        count = self.dict_list_widget.count()
+        busy = self._import_worker is not None and self._import_worker.isRunning()
+        self.import_dict_btn.setEnabled(not busy)
+        self.move_up_btn.setEnabled((not busy) and row > 0)
+        self.move_down_btn.setEnabled((not busy) and 0 <= row < count - 1)
+        can_remove = False
+        if not busy and 0 <= row < count:
+            data = self.dict_list_widget.item(row).data(Qt.ItemDataRole.UserRole) or {}
+            can_remove = data.get("id") != MAIN_DICT_ID and data.get("kind") != "pkl"
+        self.remove_dict_btn.setEnabled(can_remove)
+
+    def _move_dict_up(self):
+        row = self.dict_list_widget.currentRow()
+        if row <= 0:
+            return
+        item = self.dict_list_widget.takeItem(row)
+        self.dict_list_widget.insertItem(row - 1, item)
+        self.dict_list_widget.setCurrentRow(row - 1)
+        self._update_dict_buttons()
+
+    def _move_dict_down(self):
+        row = self.dict_list_widget.currentRow()
+        if row < 0 or row >= self.dict_list_widget.count() - 1:
+            return
+        item = self.dict_list_widget.takeItem(row)
+        self.dict_list_widget.insertItem(row + 1, item)
+        self.dict_list_widget.setCurrentRow(row + 1)
+        self._update_dict_buttons()
+
+    def _remove_selected_dict(self):
+        row = self.dict_list_widget.currentRow()
+        if row < 0:
+            return
+        item = self.dict_list_widget.item(row)
+        data = item.data(Qt.ItemDataRole.UserRole) or {}
+        if data.get("id") == MAIN_DICT_ID or data.get("kind") == "pkl":
+            QMessageBox.information(self, "Remove Dictionary", "The built-in Main Dictionary cannot be removed.")
+            return
+
+        name = data.get("name", "this dictionary")
+        answer = QMessageBox.question(
+            self,
+            "Remove Dictionary",
+            f"Remove '{name}' and delete its imported folder from disk?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        dict_path = str(data.get("path") or "")
+        if dict_path and os.path.isdir(dict_path):
+            # Ensure imported folder is inside HOSHIDICTS_DIR before deleting
+            try:
+                base_real = os.path.realpath(HOSHIDICTS_DIR)
+                target_real = os.path.realpath(dict_path)
+                if os.path.commonpath([base_real, target_real]) == base_real and target_real != base_real:
+                    parent_real = os.path.dirname(target_real)
+                    shutil.rmtree(target_real, ignore_errors=True)
+                    if (
+                        parent_real != base_real
+                        and os.path.commonpath([base_real, parent_real]) == base_real
+                        and os.path.isdir(parent_real)
+                        and not os.listdir(parent_real)
+                    ):
+                        os.rmdir(parent_real)
+            except Exception as e:
+                QMessageBox.warning(self, "Remove Dictionary", f"Failed to delete folder: {e}")
+
+        self.dict_list_widget.takeItem(row)
+        self.dict_status_label.setText(f"Removed '{name}'. Click Save to apply changes.")
+        self._update_dict_buttons()
+
+    def _import_dict_zip(self):
+        if self._import_worker is not None and self._import_worker.isRunning():
+            return
+        zip_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import Yomitan Dictionary (.zip)",
+            "",
+            "Zip Archives (*.zip);;All Files (*)",
+        )
+        if not zip_path:
+            return
+
+        output_dir = _unique_dict_dir(HOSHIDICTS_DIR, Path(zip_path).stem)
+        self.dict_status_label.setText(f"Importing {os.path.basename(zip_path)}...")
+        self.dict_progress_bar.setVisible(True)
+
+        worker = DictImportWorker(zip_path, output_dir)
+        worker.finished_ok.connect(self._on_import_finished)
+        worker.failed.connect(self._on_import_failed)
+        worker.finished.connect(self._on_import_thread_done)
+        self._import_worker = worker
+        self._update_dict_buttons()
+        worker.start()
+
+    def _on_import_finished(self, resp: dict, zip_path: str, output_dir: str):
+        kind = _detect_dict_kind(resp)
+        name = str(resp.get("title") or resp.get("name") or Path(zip_path).stem).strip()
+        revision = str(resp.get("revision") or "").strip()
+        resolved_path = resolve_hoshi_dict_path(output_dir)
+        if resolved_path == output_dir and name:
+            title_sub = os.path.join(output_dir, name)
+            if os.path.isdir(title_sub):
+                resolved_path = resolve_hoshi_dict_path(title_sub)
+        entry = {
+            "id": uuid.uuid4().hex[:12],
+            "name": name,
+            "kind": kind,
+            "path": resolved_path,
+            "enabled": True,
+            "revision": revision,
+        }
+        item = self._make_dict_list_item(entry)
+        self.dict_list_widget.addItem(item)
+        self.dict_list_widget.setCurrentItem(item)
+        self.dict_status_label.setText(f"Imported '{name}' [{kind}]. Click Save to apply changes.")
+
+    def _on_import_failed(self, error_msg: str):
+        self.dict_status_label.setText(f"Import failed: {error_msg}")
+        QMessageBox.warning(self, "Dictionary Import Failed", error_msg)
+
+    def _on_import_thread_done(self):
+        self.dict_progress_bar.setVisible(False)
+        self._import_worker = None
+        self._update_dict_buttons()
+
     def save_and_accept(self):
         # Update OCR Provider
         selected_provider = self.ocr_provider_combo.currentText()
@@ -645,7 +912,12 @@ class SettingsDialog(QDialog):
         config.font_family = self.font_family_combo.currentFont().family()
         config.font_size_header = self.font_size_header_spin.value()
         config.font_size_definitions = self.font_size_def_spin.value()
+        config.dictionaries = self._collect_dict_entries()
         config.save()
+
+        # Reconfigure dictionary backends and clear lookup cache
+        self.lookup.configure_dictionaries()
+        self.lookup.clear_cache()
 
         # Tell the live components to re-apply settings
         self.input_loop.reapply_settings()
