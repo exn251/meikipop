@@ -3,10 +3,36 @@ import logging
 import threading
 from typing import List
 
+from meikipop.config.config import config
 from meikipop.gui.magpie_manager import magpie_manager
 from meikipop.ocr.interface import Paragraph
 
 logger = logging.getLogger(__name__)  # Get the logger
+
+_JAPANESE_RANGES = (
+    (0x3040, 0x309F),    # Hiragana
+    (0x30A0, 0x30FF),    # Katakana
+    (0x3400, 0x4DBF),    # CJK Ideographs Extension A
+    (0x4E00, 0x9FFF),    # CJK Unified Ideographs
+    (0xF900, 0xFAFF),    # CJK Compatibility Ideographs
+    (0x20000, 0x2A6DF),  # CJK Unified Ideographs Extension B
+    (0x2A700, 0x2B73F),  # CJK Unified Ideographs Extension C
+    (0x2B740, 0x2B81F),  # CJK Unified Ideographs Extension D
+    (0x2B820, 0x2CEAF),  # CJK Unified Ideographs Extension E
+    (0x2CEB0, 0x2EBEF),  # CJK Unified Ideographs Extension F
+    (0x30000, 0x3134F),  # CJK Unified Ideographs Extension G
+    (0x2F800, 0x2FA1F),  # CJK Compatibility Ideographs Supplement
+    (0xFF66, 0xFF9F),    # Halfwidth katakana
+    (0x30FB, 0x30FC),    # Katakana/kana punctuation
+    (0xFF61, 0xFF65),    # Halfwidth katakana/kana punctuation
+    (0x3001, 0x303F),    # CJK punctuation (excluding space 0x3000)
+    (0xFF10, 0xFF19),    # Fullwidth digits
+)
+
+
+def is_code_point_japanese(ch: str) -> bool:
+    cp = ord(ch)
+    return any(start <= cp <= end for start, end in _JAPANESE_RANGES)
 
 
 class HitScanner(threading.Thread):
@@ -62,6 +88,7 @@ class HitScanner(threading.Thread):
 
         hit_scan_result = None
         lookup_string = None
+        character = None
         for para in paragraphs:
             if not is_in_box((norm_x, norm_y), para.box):
                 continue
@@ -119,5 +146,8 @@ class HitScanner(threading.Thread):
         #     config.user_log(f"  -> Looking up '{char}' at pos {char_pos} in text: \"{truncated_text}\"")
         # else:
         #     config.user_log("hit scan unsuccessful")
+
+        if getattr(config, "japanese_only", False) and character and not is_code_point_japanese(character):
+            return None
 
         return lookup_string

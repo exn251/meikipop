@@ -60,6 +60,7 @@ class Config:
             'auto_scan_on_mouse_move': True,
             'hover_debounce_ms': 50,
             'magpie_compatibility': True,
+            'japanese_only': True,
             'validated_dict_ts': -1
         },
         'Theme': {
