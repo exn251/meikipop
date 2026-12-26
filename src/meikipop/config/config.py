@@ -31,6 +31,7 @@ class Config:
         'Settings': {
             'hotkey': 'shift',
             'scroll_hotkey': 'ctrl+wheel',
+            'pause_hotkey': '',
             'scan_region': 'region',
             'max_lookup_length': 25,
             'glens_low_bandwidth': False,

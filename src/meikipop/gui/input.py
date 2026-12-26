@@ -73,8 +73,7 @@ class LinuxX11KeyboardController:
         for key in hotkeys:
             target_keysyms = modifier_map.get(key)
             if not target_keysyms:
-                logger.critical(f"Unsupported hotkey '{key}' for Linux/X11. Use 'shift', 'ctrl', or 'alt'.")
-                sys.exit(1)
+                target_keysyms = [key]
             group_keycodes = set()
             for keysym_str in target_keysyms:
                 keysym = XK.string_to_keysym(keysym_str)
@@ -185,15 +184,17 @@ def parse_scroll_hotkey(scroll_hotkey_str: str) -> tuple[str, bool]:
 class InputLoop(threading.Thread):
     _mouse_controller = None
 
-    def __init__(self, shared_state, scroll_callback=None, is_popup_visible_callback=None):
+    def __init__(self, shared_state, scroll_callback=None, is_popup_visible_callback=None, toggle_pause_callback=None):
         super().__init__(daemon=True, name="InputLoop")
         self.shared_state = shared_state
         self.scroll_callback = scroll_callback
         self.is_popup_visible_callback = is_popup_visible_callback
+        self.toggle_pause_callback = toggle_pause_callback
 
         self.hotkey_str = config.hotkey.lower()
         self.keyboard_controller = _create_keyboard_controller(self.hotkey_str)
         self._setup_scroll_hotkey()
+        self._setup_pause_hotkey()
         self._mouse_listener = None
 
         self.started_auto_mode = False
@@ -203,6 +204,9 @@ class InputLoop(threading.Thread):
         if is_visible_callback is not None:
             self.is_popup_visible_callback = is_visible_callback
 
+    def set_toggle_pause_callback(self, callback):
+        self.toggle_pause_callback = callback
+
     def _setup_scroll_hotkey(self):
         self.scroll_hotkey_str = (config.scroll_hotkey or "").strip().lower()
         self.scroll_modifiers_str, self.scroll_uses_wheel = parse_scroll_hotkey(self.scroll_hotkey_str)
@@ -211,6 +215,17 @@ class InputLoop(threading.Thread):
             _create_keyboard_controller(self.scroll_modifiers_str)
             if self.scroll_modifiers_str else None
         )
+
+    def _setup_pause_hotkey(self):
+        self.pause_hotkey_str = (config.pause_hotkey or "").strip().lower()
+        if not self.pause_hotkey_str:
+            self.pause_keyboard_controller = None
+            return
+        try:
+            self.pause_keyboard_controller = _create_keyboard_controller(self.pause_hotkey_str)
+        except SystemExit:
+            logger.warning(f"Pause hotkey '{self.pause_hotkey_str}' is not supported on this platform and has been disabled.")
+            self.pause_keyboard_controller = None
 
     def _win32_event_filter(self, msg, data):
         if msg != WM_MOUSEWHEEL:
@@ -256,6 +271,7 @@ class InputLoop(threading.Thread):
         logger.debug("Input thread started.")
         last_mouse_pos = (0, 0)
         hotkey_was_pressed = False
+        pause_hotkey_was_pressed = False
 
         try:
             listener_kwargs = {}
@@ -271,8 +287,23 @@ class InputLoop(threading.Thread):
             self._mouse_listener = None
 
         while self.shared_state.running:
+            pause_hotkey_is_pressed = False
+            if self.pause_keyboard_controller is not None:
+                try:
+                    pause_hotkey_is_pressed = self.pause_keyboard_controller.is_hotkey_pressed()
+                except Exception:
+                    pause_hotkey_is_pressed = False
+
+            if pause_hotkey_is_pressed and not pause_hotkey_was_pressed and self.toggle_pause_callback is not None:
+                logger.info(f"Input: Pause hotkey '{self.pause_hotkey_str}' pressed. Toggling pause state.")
+                self.toggle_pause_callback()
+
+            pause_hotkey_was_pressed = pause_hotkey_is_pressed
+
             if not config.is_enabled:
-                time.sleep(0.1)
+                hotkey_was_pressed = False
+                self.hotkey_is_pressed = False
+                time.sleep(0.02 if self.pause_keyboard_controller is not None else 0.1)
                 continue
             try:
                 current_mouse_pos = self.get_mouse_pos()
@@ -318,10 +349,14 @@ class InputLoop(threading.Thread):
                 config.auto_scan_mode and config.auto_scan_mode_lookups_without_hotkey)
 
     def reapply_settings(self):
-        logger.debug(f"InputLoop: Re-applying settings. New hotkey: '{config.hotkey}', scroll hotkey: '{config.scroll_hotkey}'.")
+        logger.debug(
+            f"InputLoop: Re-applying settings. New hotkey: '{config.hotkey}', "
+            f"scroll hotkey: '{config.scroll_hotkey}', pause hotkey: '{config.pause_hotkey}'."
+        )
         self.hotkey_str = config.hotkey.lower()
         self.keyboard_controller = _create_keyboard_controller(self.hotkey_str)
         self._setup_scroll_hotkey()
+        self._setup_pause_hotkey()
 
     @staticmethod
     def get_mouse_pos():

@@ -1,6 +1,6 @@
 # meikipop/gui/settings_dialog.py
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QColor, QIcon, QFontDatabase
+from PyQt6.QtGui import QColor, QIcon, QFontDatabase, QKeySequence
 from PyQt6.QtWidgets import (QWidget, QDialog, QFormLayout, QComboBox,
                              QSpinBox, QCheckBox, QPushButton, QColorDialog, QVBoxLayout, QHBoxLayout,
                              QGroupBox, QDialogButtonBox, QLabel, QSlider, QDoubleSpinBox,
@@ -112,6 +112,97 @@ class ScrollHotkeyRecorder(QPushButton):
         super().focusOutEvent(event)
 
 
+class HotkeyRecorder(QPushButton):
+    """Button widget that records key combinations like 'alt+x' or 'ctrl+shift+p'."""
+
+    _KEY_NAME_MAP = {
+        "return": "enter",
+        "pgup": "page up",
+        "pgdown": "page down",
+        "ins": "insert",
+    }
+
+    def __init__(self, initial_hotkey: str = "", parent=None):
+        super().__init__(parent)
+        self._recording = False
+        self._hotkey = ""
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.clicked.connect(self._toggle_recording)
+        self.set_hotkey(initial_hotkey)
+
+    def get_hotkey(self) -> str:
+        return self._hotkey
+
+    def set_hotkey(self, hotkey: str):
+        self._hotkey = (hotkey or "").strip().lower()
+        self._recording = False
+        self._update_text()
+
+    def _toggle_recording(self):
+        self._recording = not self._recording
+        if self._recording:
+            self.setFocus()
+        self._update_text()
+
+    def _update_text(self):
+        if self._recording:
+            self.setText("Press hotkey... (Esc to cancel)")
+        else:
+            self.setText(self._hotkey if self._hotkey else "None")
+
+    def keyPressEvent(self, event):
+        if self._recording:
+            key = event.key()
+            if key == Qt.Key.Key_Escape:
+                self._recording = False
+                self._update_text()
+                event.accept()
+                return
+            if key in (Qt.Key.Key_Backspace, Qt.Key.Key_Delete):
+                self._hotkey = ""
+                self._recording = False
+                self._update_text()
+                event.accept()
+                return
+            if key in (
+                Qt.Key.Key_Control,
+                Qt.Key.Key_Shift,
+                Qt.Key.Key_Alt,
+                Qt.Key.Key_AltGr,
+                Qt.Key.Key_Meta,
+            ):
+                event.accept()
+                return
+
+            mods = event.modifiers()
+            parts = []
+            if mods & Qt.KeyboardModifier.ControlModifier:
+                parts.append("ctrl")
+            if mods & Qt.KeyboardModifier.ShiftModifier:
+                parts.append("shift")
+            if mods & Qt.KeyboardModifier.AltModifier:
+                parts.append("alt")
+            if IS_MACOS and (mods & Qt.KeyboardModifier.MetaModifier):
+                parts.append("cmd")
+
+            key_name = QKeySequence(key).toString().strip().lower()
+            key_name = self._KEY_NAME_MAP.get(key_name, key_name)
+            if key_name:
+                parts.append(key_name)
+                self._hotkey = "+".join(parts)
+                self._recording = False
+                self._update_text()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def focusOutEvent(self, event):
+        if self._recording:
+            self._recording = False
+            self._update_text()
+        super().focusOutEvent(event)
+
+
 class SettingsDialog(QDialog):
     def __init__(self, ocr_processor: OcrProcessor, popup_window: Popup, input_loop: InputLoop, lookup: Lookup,
                  tray_icon, parent=None):
@@ -158,6 +249,13 @@ class SettingsDialog(QDialog):
         )
         self._set_expanding(self.scroll_hotkey_recorder)
         core_layout.addRow("Scroll Hotkey:", self.scroll_hotkey_recorder)
+
+        self.pause_hotkey_recorder = HotkeyRecorder(config.pause_hotkey)
+        self.pause_hotkey_recorder.setToolTip(
+            "Click and press a key combination (e.g. Alt+X, Ctrl+Shift+P, F9) to pause/resume Meikipop.\nPress Backspace or Delete to clear."
+        )
+        self._set_expanding(self.pause_hotkey_recorder)
+        core_layout.addRow("Pause/Resume Hotkey:", self.pause_hotkey_recorder)
 
         self.ocr_provider_combo = QComboBox()
         self.ocr_provider_combo.addItems(self.ocr_processor.available_providers.keys())
@@ -518,6 +616,7 @@ class SettingsDialog(QDialog):
         # Update all other config values
         config.hotkey = self.hotkey_combo.currentText()
         config.scroll_hotkey = self.scroll_hotkey_recorder.get_hotkey()
+        config.pause_hotkey = self.pause_hotkey_recorder.get_hotkey()
         config.glens_low_bandwidth = self.glens_compression_check.isChecked()
         config.max_lookup_length = self.max_lookup_spin.value()
         config.auto_scan_mode = self.auto_scan_check.isChecked()

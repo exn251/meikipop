@@ -1,6 +1,7 @@
 # meikipop/gui/tray.py
 import os
 
+from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtGui import QIcon, QAction, QActionGroup
 from PyQt6.QtWidgets import QSystemTrayIcon, QMenu, QApplication
 
@@ -11,6 +12,8 @@ from meikipop.utils.paths import paths
 
 
 class TrayIcon(QSystemTrayIcon):
+    toggle_enabled_requested = pyqtSignal()
+
     def __init__(self, screen_manager, ocr_processor: OcrProcessor, popup_window, input_loop, lookup, parent=None):
         # Resolve icon paths using
         icon_path = paths.get_resource_path('icon.ico')
@@ -99,6 +102,7 @@ class TrayIcon(QSystemTrayIcon):
         self.enable_action = self.menu.addAction("Pause meikipop")
         self.enable_action.setCheckable(True)
         self.enable_action.triggered.connect(self.toggle_enabled_state)
+        self.toggle_enabled_requested.connect(self.toggle_enabled_state)
         self.activated.connect(self.on_tray_activated)
 
         self.menu.addSeparator()
@@ -120,13 +124,15 @@ class TrayIcon(QSystemTrayIcon):
 
     def toggle_enabled_state(self):
         """Toggles the enabled/paused state of the application."""
-        self.enable_action.setChecked(config.is_enabled)
         config.is_enabled = not config.is_enabled
+        self.enable_action.setChecked(not config.is_enabled)
         if config.is_enabled:
             # App is active/unpaused
+            self.enable_action.setText("Pause meikipop")
             self.setIcon(self.icon)
         else:
             # App is inactive/paused
+            self.enable_action.setText("Resume meikipop")
             self.setIcon(self.icon_inactive)
 
     def update_scan_area_check(self):
