@@ -28,6 +28,7 @@ class ScreenManager(threading.Thread):
         self.last_screenshot = None
         self.last_mouse_pos = None
         self.input_loop = input_loop
+        self._sct = None
         if config.scan_region == "region":
             self.set_scan_region()
         else:
@@ -40,58 +41,74 @@ class ScreenManager(threading.Thread):
 
     def run(self):
         logger.debug("Screenshot thread started.")
-        while self.shared_state.running:
-            try:
-                if config.auto_scan_mode and not config.is_enabled:
-                    logger.debug(f"paused while auto mode")
+        try:
+            while self.shared_state.running:
+                try:
+                    if config.auto_scan_mode and not config.is_enabled:
+                        logger.debug(f"paused while auto mode")
+                        self._sleep_and_handle_loop_exit(1)
+                        continue
+                    self.shared_state.screenshot_trigger_event.wait()
+                    self.shared_state.screenshot_trigger_event.clear()
+                    if not self.shared_state.running: break
+                    logger.debug("Screenshot: Triggered!")
+
+                    # prevent multiple ocr runs during auto_scan_interval_seconds
+                    seconds_since_last_ocr = time.perf_counter() - self.last_ocr_put_time
+                    if config.auto_scan_mode and seconds_since_last_ocr < config.auto_scan_interval_seconds:
+                        logger.debug(
+                            f"...{seconds_since_last_ocr:.2f}s since last ocr, sleeping for another {config.auto_scan_interval_seconds - seconds_since_last_ocr:.2f}s")
+                        self._sleep_and_handle_loop_exit(config.auto_scan_interval_seconds - seconds_since_last_ocr)
+                        continue
+
+                    # prevent ocr runs without mouse movements for auto-on-mouse-move mode
+                    if config.auto_scan_mode and config.auto_scan_on_mouse_move and self.last_mouse_pos == self.input_loop.get_mouse_pos():
+                        continue
+                    self.last_mouse_pos = self.input_loop.get_mouse_pos()
+
+                    logger.debug("screenmanager acquiring lock...")
+                    with self.shared_state.screen_lock:
+                        logger.debug("...successfully acquired lock by screenmanager")
+                        start_time = time.perf_counter()
+                        screenshot = self.take_screenshot()
+                    logger.debug("...successfully released lock by screenmanager")
+                    processing_duration = time.perf_counter() - start_time
+                    logger.debug(f"Screenshot {screenshot.size} complete in {processing_duration:.2f}s")
+
+                    if self.last_screenshot and self.last_screenshot.raw == screenshot.raw:
+                        logger.debug(f"Screen content didnt change... skipping ocr")
+                        self._sleep_and_handle_loop_exit(max(0.25, config.auto_scan_interval_seconds))
+                        continue
+
+                    self.last_screenshot = screenshot
+                    self.last_mouse_pos = self.input_loop.get_mouse_pos()
+                    img = Image.frombytes("RGB", screenshot.size, screenshot.bgra, "raw", "BGRX")
+                    self.shared_state.ocr_queue.put(img)
+                    self.last_ocr_put_time = time.perf_counter()
+                except:
+                    logger.exception("An unexpected error occurred in the screenshot loop. Continuing...")
+                    self._close_sct()
                     self._sleep_and_handle_loop_exit(1)
-                    continue
-                self.shared_state.screenshot_trigger_event.wait()
-                self.shared_state.screenshot_trigger_event.clear()
-                if not self.shared_state.running: break
-                logger.debug("Screenshot: Triggered!")
-
-                # prevent multiple ocr runs during auto_scan_interval_seconds
-                seconds_since_last_ocr = time.perf_counter() - self.last_ocr_put_time
-                if config.auto_scan_mode and seconds_since_last_ocr < config.auto_scan_interval_seconds:
-                    logger.debug(
-                        f"...{seconds_since_last_ocr:.2f}s since last ocr, sleeping for another {config.auto_scan_interval_seconds - seconds_since_last_ocr:.2f}s")
-                    self._sleep_and_handle_loop_exit(config.auto_scan_interval_seconds - seconds_since_last_ocr)
-                    continue
-
-                # prevent ocr runs without mouse movements for auto-on-mouse-move mode
-                if config.auto_scan_mode and config.auto_scan_on_mouse_move and self.last_mouse_pos == self.input_loop.get_mouse_pos():
-                    continue
-                self.last_mouse_pos = self.input_loop.get_mouse_pos()
-
-                logger.debug("screenmanager acquiring lock...")
-                with self.shared_state.screen_lock:
-                    logger.debug("...successfully acquired lock by screenmanager")
-                    start_time = time.perf_counter()
-                    screenshot = self.take_screenshot()
-                logger.debug("...successfully released lock by screenmanager")
-                processing_duration = time.perf_counter() - start_time
-                logger.debug(f"Screenshot {screenshot.size} complete in {processing_duration:.2f}s")
-
-                if self.last_screenshot and self.last_screenshot.raw == screenshot.raw:
-                    logger.debug(f"Screen content didnt change... skipping ocr")
-                    self._sleep_and_handle_loop_exit(0.1)
-                    continue
-
-                self.last_screenshot = screenshot
-                self.last_mouse_pos = self.input_loop.get_mouse_pos()
-                img = Image.frombytes("RGB", screenshot.size, screenshot.bgra, "raw", "BGRX")
-                self.shared_state.ocr_queue.put(img)
-                self.last_ocr_put_time = time.perf_counter()
-            except:
-                logger.exception("An unexpected error occurred in the screenshot loop. Continuing...")
-                self._sleep_and_handle_loop_exit(1)
+        finally:
+            self._close_sct()
         logger.debug("Screenshot thread stopped.")
 
+    def _get_sct(self):
+        if self._sct is None:
+            self._sct = mss.MSS() if hasattr(mss, "MSS") else mss.mss()
+        return self._sct
+
+    def _close_sct(self):
+        if self._sct is not None:
+            try:
+                self._sct.close()
+            except Exception:
+                logger.debug("Failed to close mss instance.", exc_info=True)
+            finally:
+                self._sct = None
+
     def take_screenshot(self):
-        with mss.mss() as sct:
-            sct_img = sct.grab(self.monitor)
-            return sct_img
+        return self._get_sct().grab(self.monitor)
 
     def set_scan_region(self):
         scan_rect = RegionSelector.get_region()
