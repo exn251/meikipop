@@ -427,6 +427,11 @@ class SettingsDialog(QDialog):
         self.max_popup_height_spin.setSuffix(" px")
         behavior_layout.addRow("Max Popup Height:", self.max_popup_height_spin)
 
+        self.max_popup_entries_spin = QSpinBox()
+        self.max_popup_entries_spin.setRange(1, 20)
+        self.max_popup_entries_spin.setValue(max(1, int(config.max_popup_entries)))
+        behavior_layout.addRow("Max Popup Entries:", self.max_popup_entries_spin)
+
         behavior_group.setLayout(behavior_layout)
         self.tab_general_layout.addWidget(behavior_group)
         self.tab_general_layout.addStretch()
@@ -896,6 +901,7 @@ class SettingsDialog(QDialog):
         config.compact_mode = self.compact_check.isChecked()
         config.max_popup_width = self.max_popup_width_spin.value()
         config.max_popup_height = self.max_popup_height_spin.value()
+        config.max_popup_entries = self.max_popup_entries_spin.value()
         config.show_all_glosses = self.show_glosses_check.isChecked()
         config.show_deconjugation = self.show_deconj_check.isChecked()
         config.show_pos = self.show_pos_check.isChecked()

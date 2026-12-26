@@ -38,17 +38,17 @@ class Popup(QWidget):
 
         self.is_visible = False
         self._is_visible_flag = False
+        self._last_mouse_pos = None
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.process_latest_data_loop)
         self.timer.start(10)
 
-        self.probe_label = QLabel()
-        self.probe_label.setWordWrap(True)
-        self.probe_label.setTextFormat(Qt.TextFormat.RichText)
-
         self.is_calibrated = False
         self.header_chars_per_line = 50
         self.def_chars_per_line = 50
+        self._fg_color_80 = config.color_foreground
+        self._fg_color_70 = config.color_foreground
+        self._fg_color_60 = config.color_foreground
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint |
@@ -94,11 +94,25 @@ class Popup(QWidget):
 
         self.hide()
 
+    @staticmethod
+    def _blend_color_hex(fg_hex: str, bg_hex: str, alpha: float) -> str:
+        fg = QColor(fg_hex)
+        bg = QColor(bg_hex)
+        r = int(round(fg.red() * alpha + bg.red() * (1.0 - alpha)))
+        g = int(round(fg.green() * alpha + bg.green() * (1.0 - alpha)))
+        b = int(round(fg.blue() * alpha + bg.blue() * (1.0 - alpha)))
+        return f"#{r:02x}{g:02x}{b:02x}"
+
+    def _update_blended_colors(self):
+        self._fg_color_80 = self._blend_color_hex(config.color_foreground, config.color_background, 0.8)
+        self._fg_color_70 = self._blend_color_hex(config.color_foreground, config.color_background, 0.7)
+        self._fg_color_60 = self._blend_color_hex(config.color_foreground, config.color_background, 0.6)
+
     def _apply_frame_stylesheet(self):
         bg_color = QColor(config.color_background)
         r, g, b = bg_color.red(), bg_color.green(), bg_color.blue()
         a = config.background_opacity
-        self.probe_label.setFont(QFont(config.font_family))
+        self._update_blended_colors()
         self.frame.setStyleSheet(f"""
             QFrame {{
                 background-color: rgba({r}, {g}, {b}, {a});
@@ -158,6 +172,7 @@ class Popup(QWidget):
         logger.debug(f"[CALIBRATE] Max content width: {self.max_content_width}px")
         logger.debug(f"[CALIBRATE] Empirically found {self.header_chars_per_line} header chars/line")
         logger.debug(f"[CALIBRATE] Empirically found {self.def_chars_per_line} definition chars/line")
+        self._update_blended_colors()
         self.is_calibrated = True
 
     def _find_chars_for_width(self, metrics: QFontMetrics, name: str) -> int:
@@ -216,12 +231,24 @@ class Popup(QWidget):
         latest_data = self.get_latest_data()
         if latest_data and latest_data != self._last_latest_data:
             # update popup content
-            full_html, new_size = self._calculate_content_and_size_char_count(latest_data)
-            self.display_label.setText(full_html)
-            self.setFixedSize(new_size)
-            self.scroll_area.verticalScrollBar().setValue(0)
-            with self._scroll_lock:
-                self._pending_scroll_delta = 0
+            full_html, content_width = self._calculate_content_and_size_char_count(latest_data)
+            if full_html is not None and content_width is not None:
+                margins = self.content_layout.contentsMargins()
+                border_width = 1
+                horizontal_padding = margins.left() + margins.right() + (border_width * 2)
+                vertical_padding = margins.top() + margins.bottom() + (border_width * 2)
+                max_popup_height = max(50, int(config.max_popup_height))
+
+                self.display_label.setUpdatesEnabled(False)
+                self.display_label.setText(full_html)
+                final_height = self.display_label.heightForWidth(content_width)
+                self.display_label.setUpdatesEnabled(True)
+
+                popup_height = min(final_height + vertical_padding, max_popup_height)
+                self.setFixedSize(QSize(content_width + horizontal_padding, popup_height))
+                self.scroll_area.verticalScrollBar().setValue(0)
+                with self._scroll_lock:
+                    self._pending_scroll_delta = 0
         self._last_latest_data = latest_data
 
         if self._latest_data and self.input_loop.is_virtual_hotkey_down() and config.is_enabled:
@@ -231,8 +258,12 @@ class Popup(QWidget):
 
         self._apply_pending_scroll()
 
-        mouse_pos = QCursor.pos()
-        self.move_to(mouse_pos.x(), mouse_pos.y())
+        if self.is_visible:
+            mouse_pos = QCursor.pos()
+            pos_tuple = (mouse_pos.x(), mouse_pos.y())
+            if pos_tuple != self._last_mouse_pos:
+                self.move_to(pos_tuple[0], pos_tuple[1])
+                self._last_mouse_pos = pos_tuple
 
     def _render_kanji_entry(self, entry: KanjiEntry):
         # Colors and sizes from config
@@ -288,7 +319,7 @@ class Popup(QWidget):
         """
 
     def _calculate_content_and_size_char_count(self, entries: Optional[List[DictionaryEntry]]) -> tuple[
-        Optional[str], Optional[QSize]]:
+        Optional[str], Optional[int]]:
         if not self.is_calibrated: return None, None
         if not entries: return None, None
 
@@ -321,9 +352,9 @@ class Popup(QWidget):
             if entry.deconjugation_process and config.show_deconjugation:
                 deconj_str = " ← ".join(p for p in entry.deconjugation_process if p)
                 if deconj_str:
-                    header_html += f' <span style="color:{config.color_foreground}; font-size:{config.font_size_definitions - 2}px; opacity:0.8;">({deconj_str})</span>'
+                    header_html += f' <span style="color:{self._fg_color_80}; font-size:{config.font_size_definitions - 2}px;">({deconj_str})</span>'
             if config.show_frequency and entry.freq < 999_999:
-                header_html += f' <span style="color:{config.color_foreground}; font-size:{config.font_size_definitions - 2}px; opacity:0.6;">#{entry.freq}</span>'
+                header_html += f' <span style="color:{self._fg_color_60}; font-size:{config.font_size_definitions - 2}px;">#{entry.freq}</span>'
             def_text_parts_calc = []
             def_text_parts_html = []
 
@@ -374,11 +405,11 @@ class Popup(QWidget):
                     if config.show_pos and pos_list:
                         pos_str = f' ({", ".join(pos_list)})'
                         sense_calc += pos_str
-                        sense_html += f'<span style="color:{config.color_foreground}; opacity:0.7;"><i>{html.escape(pos_str)}</i></span> '
+                        sense_html += f'<span style="color:{self._fg_color_70};"><i>{html.escape(pos_str)}</i></span> '
                     if config.show_tags and tags_list:
                         tags_str = f' [{", ".join(tags_list)}]'
                         sense_calc += tags_str
-                        sense_html += f'<span style="color:{config.color_foreground}; font-size:{config.font_size_definitions - 2}px; opacity:0.7;">{html.escape(tags_str)}</span> '
+                        sense_html += f'<span style="color:{self._fg_color_70}; font-size:{config.font_size_definitions - 2}px;">{html.escape(tags_str)}</span> '
                     if "\n" in glosses_str:
                         for line in glosses_str.split("\n"):
                             def_text_parts_calc.append(line)
@@ -427,21 +458,7 @@ class Popup(QWidget):
         content_width = int(optimal_content_width)
 
         full_html = "".join(all_html_parts)
-        self.probe_label.setText(full_html)
-
-        final_height = self.probe_label.heightForWidth(content_width)
-
-        margins = self.content_layout.contentsMargins()
-        border_width = 1
-        horizontal_padding = margins.left() + margins.right() + (border_width * 2)
-        vertical_padding = margins.top() + margins.bottom() + (border_width * 2)
-
-        desired_popup_height = final_height + vertical_padding
-        max_popup_height = max(50, int(config.max_popup_height))
-        popup_height = min(desired_popup_height, max_popup_height)
-
-        final_size = QSize(content_width + horizontal_padding, popup_height)
-        return full_html, final_size
+        return full_html, content_width
 
     def move_to(self, x, y):
         cursor_point = QPoint(x, y)
@@ -531,6 +548,7 @@ class Popup(QWidget):
         self.hide()
         self.is_visible = False
         self._is_visible_flag = False
+        self._last_mouse_pos = None
         QTimer.singleShot(50, lambda: self._release_lock_safely())  # prevent popup from being screenshotted
         self._restore_focus_on_mac()
 
@@ -548,6 +566,10 @@ class Popup(QWidget):
         logger.debug("...successfully acquired lock by show_popup")
 
         self._store_active_window_on_mac()
+        mouse_pos = QCursor.pos()
+        pos_tuple = (mouse_pos.x(), mouse_pos.y())
+        self.move_to(pos_tuple[0], pos_tuple[1])
+        self._last_mouse_pos = pos_tuple
         self.show()
         if IS_MACOS:
             self.raise_()

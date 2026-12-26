@@ -636,6 +636,7 @@ class Lookup(threading.Thread):
         self.dictionary = Dictionary()
         self.lookup_cache: OrderedDict = OrderedDict()
         self.CACHE_SIZE = 500
+        self._last_max_popup_entries = max(1, int(config.max_popup_entries))
 
         if not self.dictionary.load_dictionary(DICT_PATH):
             raise RuntimeError("Failed to load dictionary.")
@@ -763,11 +764,16 @@ class Lookup(threading.Thread):
         if not text:
             return []
 
+        max_entries = max(1, int(config.max_popup_entries))
+        if max_entries != self._last_max_popup_entries:
+            self._last_max_popup_entries = max_entries
+            self.clear_cache()
+
         if text in self.lookup_cache:
             self.lookup_cache.move_to_end(text)
             return self.lookup_cache[text]
 
-        results = self._do_lookup(text)
+        results = self._do_lookup(text, max_entries=max_entries)
 
         # Append kanji entry for the first character if applicable
         if config.show_kanji and KANJI_REGEX.match(text[0]):
@@ -786,13 +792,15 @@ class Lookup(threading.Thread):
             self.lookup_cache.popitem(last=False)
         return results
 
-    def _do_lookup(self, text: str) -> List[DictionaryEntry]:
+    def _do_lookup(self, text: str, max_entries: Optional[int] = None) -> List[DictionaryEntry]:
         """
         Option A lookup:
         - Run the built-in .pkl dictionary using its own deconjugator + Jiten global freq (if enabled).
         - Run HoshiDictsBackend.lookup(...) ONLY when at least one HoshiDicts term dictionary is enabled.
         - Merge results by (written_form, reading), preserving each dictionary's senses tagged with dict_name.
         """
+        if max_entries is None:
+            max_entries = max(1, int(config.max_popup_entries))
         pkl_items: List[dict] = []
         if self._main_dict_enabled:
             # entry_id -> (map_entry, form, match_len)
@@ -854,14 +862,14 @@ class Lookup(threading.Thread):
 
         hoshi_items: List[dict] = []
         if self._has_enabled_term_dicts:
-            hoshi_items = self._do_hoshi_lookup(text)
+            hoshi_items = self._do_hoshi_lookup(text, max_entries=max_entries)
 
         return merge_lookup_results(
             pkl_items=pkl_items,
             hoshi_items=hoshi_items,
             dict_order=self._dict_order,
             original_lookup=text,
-            max_entries=MAX_DICT_ENTRIES,
+            max_entries=max_entries,
         )
 
     def _collect_pkl_items(
@@ -891,11 +899,13 @@ class Lookup(threading.Thread):
             })
         return items
 
-    def _do_hoshi_lookup(self, text: str) -> List[dict]:
+    def _do_hoshi_lookup(self, text: str, max_entries: Optional[int] = None) -> List[dict]:
+        if max_entries is None:
+            max_entries = max(1, int(config.max_popup_entries))
         try:
             raw_results = self.hoshidicts.lookup(
                 text,
-                max_results=max(16, MAX_DICT_ENTRIES * 2),
+                max_results=max(10, max_entries * 2),
                 scan_length=max(20, int(config.max_lookup_length)),
             )
         except Exception as e:
@@ -905,6 +915,8 @@ class Lookup(threading.Thread):
         items: List[dict] = []
         for idx, res in enumerate(raw_results):
             if not isinstance(res, dict):
+                continue
+            if not (res.get("glossaries") or res.get("glossary") or res.get("definitions")):
                 continue
             raw_expr = str(res.get("expression") or res.get("term") or "").strip()
             raw_read = str(res.get("reading") or "").strip()
@@ -1008,7 +1020,7 @@ class Lookup(threading.Thread):
         )
 
         results = []
-        for d in sorted_entries[:MAX_DICT_ENTRIES]:
+        for d in sorted_entries[:max(1, int(config.max_popup_entries))]:
             results.append(DictionaryEntry(
                 id=d['id'],
                 written_form=d['written_form'],

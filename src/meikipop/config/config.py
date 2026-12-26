@@ -82,7 +82,8 @@ class Config:
             'background_opacity': 245,
             'popup_position_mode': 'visual_novel_mode',
             'max_popup_width': 450,
-            'max_popup_height': 400
+            'max_popup_height': 400,
+            'max_popup_entries': 5
         }
     }
 
