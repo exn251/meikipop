@@ -1,7 +1,9 @@
 # meikipop/gui/popup.py
 import html
 import logging
+import re
 import threading
+import time
 from typing import List, Optional
 
 from PyQt6.QtCore import QTimer, QPoint, QSize
@@ -22,6 +24,9 @@ if IS_MACOS:
 
 logger = logging.getLogger(__name__)
 
+_HTML_BREAK_RE = re.compile(r'<(?:br|hr)\b[^>]*>', re.IGNORECASE)
+_HTML_TAG_RE = re.compile(r'<[^>]+>')
+
 
 class Popup(QWidget):
     def __init__(self, shared_state, input_loop):
@@ -39,6 +44,8 @@ class Popup(QWidget):
         self.is_visible = False
         self._is_visible_flag = False
         self._last_mouse_pos = None
+        self._last_cursor_xy = None
+        self._last_cursor_move_ts = time.monotonic()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.process_latest_data_loop)
         self.timer.start(10)
@@ -224,46 +231,71 @@ class Popup(QWidget):
         new_value = max(vbar.minimum(), min(vbar.maximum(), vbar.value() + delta_y))
         vbar.setValue(new_value)
 
+    def _estimate_min_height(self, full_html: str) -> int:
+        chars_per_line = max(1, self.def_chars_per_line)
+        line_height = max(1, int(config.font_size_definitions * 1.15))
+        total_lines = 0
+        for segment in _HTML_BREAK_RE.split(full_html):
+            plain_len = len(_HTML_TAG_RE.sub('', segment))
+            if plain_len <= 0:
+                continue
+            total_lines += 1 + (plain_len // chars_per_line)
+        hr_count = full_html.count('<hr')
+        return total_lines * line_height + hr_count * 4
+
     def process_latest_data_loop(self):
         if not self.is_calibrated:
             self._calibrate_empirically()
 
-        latest_data = self.get_latest_data()
-        if latest_data and latest_data != self._last_latest_data:
-            # update popup content
-            full_html, content_width = self._calculate_content_and_size_char_count(latest_data)
-            if full_html is not None and content_width is not None:
-                margins = self.content_layout.contentsMargins()
-                border_width = 1
-                horizontal_padding = margins.left() + margins.right() + (border_width * 2)
-                vertical_padding = margins.top() + margins.bottom() + (border_width * 2)
-                max_popup_height = max(50, int(config.max_popup_height))
-
-                self.display_label.setUpdatesEnabled(False)
-                self.display_label.setText(full_html)
-                final_height = self.display_label.heightForWidth(content_width)
-                self.display_label.setUpdatesEnabled(True)
-
-                popup_height = min(final_height + vertical_padding, max_popup_height)
-                self.setFixedSize(QSize(content_width + horizontal_padding, popup_height))
-                self.scroll_area.verticalScrollBar().setValue(0)
-                with self._scroll_lock:
-                    self._pending_scroll_delta = 0
-        self._last_latest_data = latest_data
-
-        if self._latest_data and self.input_loop.is_virtual_hotkey_down() and config.is_enabled:
-            self.show_popup()
-        else:
-            self.hide_popup()
-
-        self._apply_pending_scroll()
-
-        if self.is_visible:
-            mouse_pos = QCursor.pos()
-            pos_tuple = (mouse_pos.x(), mouse_pos.y())
-            if pos_tuple != self._last_mouse_pos:
+        now = time.monotonic()
+        mouse_pos = QCursor.pos()
+        pos_tuple = (mouse_pos.x(), mouse_pos.y())
+        if pos_tuple != self._last_cursor_xy:
+            self._last_cursor_xy = pos_tuple
+            self._last_cursor_move_ts = now
+            if self.is_visible:
                 self.move_to(pos_tuple[0], pos_tuple[1])
                 self._last_mouse_pos = pos_tuple
+
+        latest_data = self.get_latest_data()
+        if latest_data != self._last_latest_data:
+            if not latest_data:
+                # Apply empty/None promptly without blocking hiding
+                self._last_latest_data = latest_data
+            else:
+                debounce_sec = max(0, int(config.hover_debounce_ms)) / 1000.0
+                if (now - self._last_cursor_move_ts) >= debounce_sec:
+                    # Update popup content once cursor has settled
+                    full_html, content_width = self._calculate_content_and_size_char_count(latest_data)
+                    if full_html is not None and content_width is not None:
+                        margins = self.content_layout.contentsMargins()
+                        border_width = 1
+                        horizontal_padding = margins.left() + margins.right() + (border_width * 2)
+                        vertical_padding = margins.top() + margins.bottom() + (border_width * 2)
+                        max_popup_height = max(50, int(config.max_popup_height))
+
+                        self.display_label.setUpdatesEnabled(False)
+                        self.display_label.setText(full_html)
+                        if len(full_html) >= 2500 and self._estimate_min_height(full_html) > max_popup_height:
+                            popup_height = max_popup_height
+                        else:
+                            final_height = self.display_label.heightForWidth(content_width)
+                            popup_height = min(final_height + vertical_padding, max_popup_height)
+                        self.display_label.setUpdatesEnabled(True)
+
+                        self.setFixedSize(QSize(content_width + horizontal_padding, popup_height))
+                        self.scroll_area.verticalScrollBar().setValue(0)
+                        with self._scroll_lock:
+                            self._pending_scroll_delta = 0
+                    self._last_latest_data = latest_data
+
+        hotkey_active = self.input_loop.is_virtual_hotkey_down() and config.is_enabled
+        if not latest_data or not hotkey_active:
+            self.hide_popup()
+        elif self.is_visible or self._last_latest_data == latest_data:
+            self.show_popup()
+
+        self._apply_pending_scroll()
 
     def _render_kanji_entry(self, entry: KanjiEntry):
         # Colors and sizes from config
