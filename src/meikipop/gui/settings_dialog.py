@@ -7,7 +7,7 @@ from PyQt6.QtWidgets import (QWidget, QDialog, QFormLayout, QComboBox,
                              QTabWidget, QSizePolicy, QFontComboBox)
 
 from meikipop.dictionary.lookup import Lookup
-from meikipop.config.config import config, APP_NAME, IS_WINDOWS
+from meikipop.config.config import config, APP_NAME, IS_WINDOWS, IS_MACOS
 from meikipop.gui.input import InputLoop
 from meikipop.gui.popup import Popup
 from meikipop.ocr.ocr import OcrProcessor
@@ -35,6 +35,81 @@ THEMES = {
     },
     "Custom": {}
 }
+
+
+class ScrollHotkeyRecorder(QPushButton):
+    """Button widget that records modifier + mouse wheel combos like 'ctrl+wheel'."""
+
+    def __init__(self, initial_hotkey: str = "", parent=None):
+        super().__init__(parent)
+        self._recording = False
+        self._hotkey = ""
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.clicked.connect(self._toggle_recording)
+        self.set_hotkey(initial_hotkey)
+
+    def get_hotkey(self) -> str:
+        return self._hotkey
+
+    def set_hotkey(self, hotkey: str):
+        self._hotkey = (hotkey or "").strip().lower()
+        self._recording = False
+        self._update_text()
+
+    def _toggle_recording(self):
+        self._recording = not self._recording
+        if self._recording:
+            self.setFocus()
+        self._update_text()
+
+    def _update_text(self):
+        if self._recording:
+            self.setText("Scroll with modifiers... (Esc to cancel)")
+        else:
+            self.setText(self._hotkey if self._hotkey else "None")
+
+    def wheelEvent(self, event):
+        if not self._recording:
+            super().wheelEvent(event)
+            return
+
+        mods = event.modifiers()
+        parts = []
+        if mods & Qt.KeyboardModifier.ControlModifier:
+            parts.append("ctrl")
+        if mods & Qt.KeyboardModifier.ShiftModifier:
+            parts.append("shift")
+        if mods & Qt.KeyboardModifier.AltModifier:
+            parts.append("alt")
+        if IS_MACOS and (mods & Qt.KeyboardModifier.MetaModifier):
+            parts.append("cmd")
+        parts.append("wheel")
+
+        self._hotkey = "+".join(parts)
+        self._recording = False
+        self._update_text()
+        event.accept()
+
+    def keyPressEvent(self, event):
+        if self._recording:
+            if event.key() == Qt.Key.Key_Escape:
+                self._recording = False
+                self._update_text()
+                event.accept()
+                return
+            if event.key() in (Qt.Key.Key_Backspace, Qt.Key.Key_Delete):
+                self._hotkey = ""
+                self._recording = False
+                self._update_text()
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
+    def focusOutEvent(self, event):
+        if self._recording:
+            self._recording = False
+            self._update_text()
+        super().focusOutEvent(event)
 
 
 class SettingsDialog(QDialog):
@@ -76,6 +151,13 @@ class SettingsDialog(QDialog):
         self.hotkey_combo.setCurrentText(config.hotkey)
         self._set_expanding(self.hotkey_combo)
         core_layout.addRow("Hotkey:", self.hotkey_combo)
+
+        self.scroll_hotkey_recorder = ScrollHotkeyRecorder(config.scroll_hotkey)
+        self.scroll_hotkey_recorder.setToolTip(
+            "Click and scroll mouse wheel while holding modifiers (e.g. Ctrl+Wheel, Alt+Wheel).\nPress Backspace to clear."
+        )
+        self._set_expanding(self.scroll_hotkey_recorder)
+        core_layout.addRow("Scroll Hotkey:", self.scroll_hotkey_recorder)
 
         self.ocr_provider_combo = QComboBox()
         self.ocr_provider_combo.addItems(self.ocr_processor.available_providers.keys())
@@ -168,6 +250,20 @@ class SettingsDialog(QDialog):
         self.compact_check = QCheckBox()
         self.compact_check.setChecked(config.compact_mode)
         behavior_layout.addRow("Compact Mode:", self.compact_check)
+
+        self.max_popup_width_spin = QSpinBox()
+        self.max_popup_width_spin.setRange(200, 1200)
+        self.max_popup_width_spin.setSingleStep(20)
+        self.max_popup_width_spin.setValue(config.max_popup_width)
+        self.max_popup_width_spin.setSuffix(" px")
+        behavior_layout.addRow("Max Popup Width:", self.max_popup_width_spin)
+
+        self.max_popup_height_spin = QSpinBox()
+        self.max_popup_height_spin.setRange(100, 2000)
+        self.max_popup_height_spin.setSingleStep(20)
+        self.max_popup_height_spin.setValue(config.max_popup_height)
+        self.max_popup_height_spin.setSuffix(" px")
+        behavior_layout.addRow("Max Popup Height:", self.max_popup_height_spin)
 
         behavior_group.setLayout(behavior_layout)
         self.tab_general_layout.addWidget(behavior_group)
@@ -421,6 +517,7 @@ class SettingsDialog(QDialog):
 
         # Update all other config values
         config.hotkey = self.hotkey_combo.currentText()
+        config.scroll_hotkey = self.scroll_hotkey_recorder.get_hotkey()
         config.glens_low_bandwidth = self.glens_compression_check.isChecked()
         config.max_lookup_length = self.max_lookup_spin.value()
         config.auto_scan_mode = self.auto_scan_check.isChecked()
@@ -431,6 +528,8 @@ class SettingsDialog(QDialog):
         if IS_WINDOWS:
             config.magpie_compatibility = self.magpie_check.isChecked()
         config.compact_mode = self.compact_check.isChecked()
+        config.max_popup_width = self.max_popup_width_spin.value()
+        config.max_popup_height = self.max_popup_height_spin.value()
         config.show_all_glosses = self.show_glosses_check.isChecked()
         config.show_deconjugation = self.show_deconj_check.isChecked()
         config.show_pos = self.show_pos_check.isChecked()

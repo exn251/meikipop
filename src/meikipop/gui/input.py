@@ -1,4 +1,5 @@
 # meikipop/gui/input.py
+import ctypes
 import logging
 import sys
 import threading
@@ -7,6 +8,34 @@ import time
 from pynput import mouse
 
 from meikipop.config.config import config, IS_LINUX, IS_MACOS
+
+if sys.platform == "win32":
+    WM_MOUSEWHEEL = 0x020A
+    VK_CONTROL = 0x11
+    VK_MENU = 0x12
+    VK_SHIFT = 0x10
+    VK_LWIN = 0x5B
+    VK_RWIN = 0x5C
+
+
+def _are_win32_modifiers_pressed(modifiers) -> bool:
+    get_async = ctypes.windll.user32.GetAsyncKeyState
+    for mod in modifiers:
+        if mod == 'ctrl':
+            if not (get_async(VK_CONTROL) & 0x8000):
+                return False
+        elif mod == 'alt':
+            if not (get_async(VK_MENU) & 0x8000):
+                return False
+        elif mod == 'shift':
+            if not (get_async(VK_SHIFT) & 0x8000):
+                return False
+        elif mod in ('cmd', 'meta', 'win'):
+            if not ((get_async(VK_LWIN) & 0x8000) or (get_async(VK_RWIN) & 0x8000)):
+                return False
+        else:
+            return False
+    return True
 
 if IS_LINUX:
     from Xlib import display as xlib_display
@@ -134,27 +163,112 @@ class MacOSKeyboardController:
             logger.warning(f"Error checking hotkey state: {e}")
             return False
 
+def _create_keyboard_controller(hotkey_str):
+    if IS_LINUX:
+        return LinuxX11KeyboardController(hotkey_str)
+    elif IS_MACOS:
+        return MacOSKeyboardController(hotkey_str)
+    else: # IS_WINDOWS
+        return WindowsKeyboardController(hotkey_str)
+
+
+def parse_scroll_hotkey(scroll_hotkey_str: str) -> tuple[str, bool]:
+    """Parse a scroll hotkey string like 'ctrl+wheel' into (modifiers_str, uses_wheel)."""
+    if not scroll_hotkey_str:
+        return "", False
+    parts = [p.strip().lower() for p in scroll_hotkey_str.split('+') if p.strip()]
+    uses_wheel = 'wheel' in parts
+    modifiers = [p for p in parts if p != 'wheel']
+    return '+'.join(modifiers), uses_wheel
+
+
 class InputLoop(threading.Thread):
     _mouse_controller = None
 
-    def __init__(self, shared_state):
+    def __init__(self, shared_state, scroll_callback=None, is_popup_visible_callback=None):
         super().__init__(daemon=True, name="InputLoop")
         self.shared_state = shared_state
+        self.scroll_callback = scroll_callback
+        self.is_popup_visible_callback = is_popup_visible_callback
 
         self.hotkey_str = config.hotkey.lower()
-        if IS_LINUX:
-            self.keyboard_controller = LinuxX11KeyboardController(self.hotkey_str)
-        elif IS_MACOS:
-            self.keyboard_controller = MacOSKeyboardController(self.hotkey_str)
-        else: # IS_WINDOWS
-            self.keyboard_controller = WindowsKeyboardController(self.hotkey_str)
+        self.keyboard_controller = _create_keyboard_controller(self.hotkey_str)
+        self._setup_scroll_hotkey()
+        self._mouse_listener = None
 
         self.started_auto_mode = False
+
+    def set_scroll_callback(self, callback, is_visible_callback=None):
+        self.scroll_callback = callback
+        if is_visible_callback is not None:
+            self.is_popup_visible_callback = is_visible_callback
+
+    def _setup_scroll_hotkey(self):
+        self.scroll_hotkey_str = (config.scroll_hotkey or "").strip().lower()
+        self.scroll_modifiers_str, self.scroll_uses_wheel = parse_scroll_hotkey(self.scroll_hotkey_str)
+        self.scroll_modifiers = [p for p in self.scroll_modifiers_str.split('+') if p]
+        self.scroll_keyboard_controller = (
+            _create_keyboard_controller(self.scroll_modifiers_str)
+            if self.scroll_modifiers_str else None
+        )
+
+    def _win32_event_filter(self, msg, data):
+        if msg != WM_MOUSEWHEEL:
+            return True
+        if not config.is_enabled or not self.scroll_hotkey_str or not self.scroll_uses_wheel:
+            return True
+        if self.scroll_callback is None or self.is_popup_visible_callback is None:
+            return True
+        if not self.is_popup_visible_callback():
+            return True
+        if not _are_win32_modifiers_pressed(self.scroll_modifiers):
+            return True
+
+        raw_delta = ctypes.c_short((data.mouseData >> 16) & 0xFFFF).value
+        if raw_delta != 0:
+            delta_y = int((-raw_delta / 120.0) * 40)
+            if delta_y == 0:
+                delta_y = -1 if raw_delta > 0 else 1
+            self.scroll_callback(delta_y)
+
+        if self._mouse_listener is not None:
+            self._mouse_listener.suppress_event()
+        return False
+
+    def _on_mouse_scroll(self, x, y, dx, dy):
+        if sys.platform == "win32":
+            return
+        if not config.is_enabled or not self.scroll_hotkey_str or not self.scroll_uses_wheel or dy == 0:
+            return
+        if self.scroll_callback is None:
+            return
+        if self.scroll_keyboard_controller is not None:
+            try:
+                if not self.scroll_keyboard_controller.is_hotkey_pressed():
+                    return
+            except Exception:
+                return
+        # Positive dy is wheel up (scroll toward top), negative dy is wheel down
+        delta_y = int(-dy * 40)
+        self.scroll_callback(delta_y)
 
     def run(self):
         logger.debug("Input thread started.")
         last_mouse_pos = (0, 0)
         hotkey_was_pressed = False
+
+        try:
+            listener_kwargs = {}
+            if sys.platform == "win32":
+                listener_kwargs["win32_event_filter"] = self._win32_event_filter
+            else:
+                listener_kwargs["on_scroll"] = self._on_mouse_scroll
+            self._mouse_listener = mouse.Listener(**listener_kwargs)
+            self._mouse_listener.daemon = True
+            self._mouse_listener.start()
+        except Exception:
+            logger.exception("Failed to start mouse scroll listener.")
+            self._mouse_listener = None
 
         while self.shared_state.running:
             if not config.is_enabled:
@@ -195,6 +309,8 @@ class InputLoop(threading.Thread):
                 logger.exception("An unexpected error occurred in the input loop. Continuing...")
             finally:
                 time.sleep(0.01)
+        if self._mouse_listener is not None:
+            self._mouse_listener.stop()
         logger.debug("Input thread stopped.")
 
     def is_virtual_hotkey_down(self):
@@ -202,14 +318,10 @@ class InputLoop(threading.Thread):
                 config.auto_scan_mode and config.auto_scan_mode_lookups_without_hotkey)
 
     def reapply_settings(self):
-        logger.debug(f"InputLoop: Re-applying settings. New hotkey: '{config.hotkey}'.")
+        logger.debug(f"InputLoop: Re-applying settings. New hotkey: '{config.hotkey}', scroll hotkey: '{config.scroll_hotkey}'.")
         self.hotkey_str = config.hotkey.lower()
-        if IS_LINUX:
-            self.keyboard_controller = LinuxX11KeyboardController(self.hotkey_str)
-        elif IS_MACOS:
-            self.keyboard_controller = MacOSKeyboardController(self.hotkey_str)
-        else: # IS_WINDOWS
-            self.keyboard_controller = WindowsKeyboardController(self.hotkey_str)
+        self.keyboard_controller = _create_keyboard_controller(self.hotkey_str)
+        self._setup_scroll_hotkey()
 
     @staticmethod
     def get_mouse_pos():

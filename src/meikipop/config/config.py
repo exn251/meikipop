@@ -30,6 +30,7 @@ class Config:
     _SCHEMA = {
         'Settings': {
             'hotkey': 'shift',
+            'scroll_hotkey': 'ctrl+wheel',
             'scan_region': 'region',
             'max_lookup_length': 25,
             'glens_low_bandwidth': False,
@@ -60,7 +61,9 @@ class Config:
             'color_highlight_word': '#88D8FF',
             'color_highlight_reading': '#90EE90',
             'background_opacity': 245,
-            'popup_position_mode': 'visual_novel_mode'
+            'popup_position_mode': 'visual_novel_mode',
+            'max_popup_width': 450,
+            'max_popup_height': 400
         }
     }
 

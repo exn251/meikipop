@@ -56,6 +56,7 @@ def run_gui():
 
     input_loop = InputLoop(shared_state)
     popup_window = Popup(shared_state, input_loop)
+    input_loop.set_scroll_callback(popup_window.request_scroll, popup_window.is_popup_visible)
 
     screen_manager = ScreenManager(shared_state, input_loop)  # trigger region selection
     lookup = Lookup(shared_state, popup_window)  # load dictionary
