@@ -49,6 +49,7 @@ class Popup(QWidget):
         self._last_mouse_pos = None
         self._last_cursor_xy = None
         self._last_cursor_move_ts = time.monotonic()
+        self._empty_since = None
         self._move_timer = QTimer(self)
         self._move_timer.timeout.connect(self._move_timer_tick)
         self._move_timer.start(16)
@@ -260,9 +261,17 @@ class Popup(QWidget):
 
         latest_data = self.get_latest_data()
         hotkey_active = self.input_loop.is_virtual_hotkey_down() and config.is_enabled
-        if not latest_data or not hotkey_active:
+        if not hotkey_active:
+            self._empty_since = None
             self.hide_popup()
+        elif not latest_data:
+            if self.is_visible:
+                if self._empty_since is None:
+                    self._empty_since = time.monotonic()
+                elif (time.monotonic() - self._empty_since) >= 0.15:
+                    self.hide_popup()
         elif self.is_visible or self._last_latest_data == latest_data:
+            self._empty_since = None
             self.show_popup()
 
         if self.is_visible:
@@ -594,6 +603,7 @@ class Popup(QWidget):
         self.is_visible = False
         self._is_visible_flag = False
         self._last_mouse_pos = None
+        self._empty_since = None
         QTimer.singleShot(50, lambda: self._release_lock_safely())  # prevent popup from being screenshotted
         self._restore_focus_on_mac()
 
