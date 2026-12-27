@@ -33,6 +33,9 @@ class Popup(QWidget):
         super().__init__()
         self._latest_data = None
         self._last_latest_data = None
+        self._last_html = None
+        self._last_size = None
+        self._holds_screen_lock = False
         self._data_lock = threading.Lock()
         self._pending_scroll_delta = 0
         self._scroll_lock = threading.Lock()
@@ -46,9 +49,12 @@ class Popup(QWidget):
         self._last_mouse_pos = None
         self._last_cursor_xy = None
         self._last_cursor_move_ts = time.monotonic()
+        self._move_timer = QTimer(self)
+        self._move_timer.timeout.connect(self._move_timer_tick)
+        self._move_timer.start(16)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.process_latest_data_loop)
-        self.timer.start(10)
+        self.timer.start(50)
 
         self.is_calibrated = False
         self.header_chars_per_line = 50
@@ -64,6 +70,7 @@ class Popup(QWidget):
             Qt.WindowType.X11BypassWindowManagerHint
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setStyleSheet("background: transparent;")
 
         main_layout = QVBoxLayout(self)
@@ -93,6 +100,7 @@ class Popup(QWidget):
         self.display_label = QLabel()
         self.display_label.setWordWrap(True)
         self.display_label.setTextFormat(Qt.TextFormat.RichText)
+        self.display_label.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
         self.display_label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
         scroll_content_layout.addWidget(self.display_label)
 
@@ -243,19 +251,36 @@ class Popup(QWidget):
         hr_count = full_html.count('<hr')
         return total_lines * line_height + hr_count * 4
 
+    def _move_timer_tick(self):
+        mouse_pos = QCursor.pos()
+        mp = (mouse_pos.x(), mouse_pos.y())
+        if mp != self._last_cursor_xy:
+            self._last_cursor_xy = mp
+            self._last_cursor_move_ts = time.monotonic()
+
+        latest_data = self.get_latest_data()
+        hotkey_active = self.input_loop.is_virtual_hotkey_down() and config.is_enabled
+        if not latest_data or not hotkey_active:
+            self.hide_popup()
+        elif self.is_visible or self._last_latest_data == latest_data:
+            self.show_popup()
+
+        if self.is_visible:
+            if self._last_mouse_pos is None:
+                self.move_to(mp[0], mp[1])
+                self._last_mouse_pos = mp
+            else:
+                dx = mp[0] - self._last_mouse_pos[0]
+                dy = mp[1] - self._last_mouse_pos[1]
+                if abs(dx) > 1 or abs(dy) > 1:
+                    self.move_to(mp[0], mp[1])
+                    self._last_mouse_pos = mp
+
+        self._apply_pending_scroll()
+
     def process_latest_data_loop(self):
         if not self.is_calibrated:
             self._calibrate_empirically()
-
-        now = time.monotonic()
-        mouse_pos = QCursor.pos()
-        pos_tuple = (mouse_pos.x(), mouse_pos.y())
-        if pos_tuple != self._last_cursor_xy:
-            self._last_cursor_xy = pos_tuple
-            self._last_cursor_move_ts = now
-            if self.is_visible:
-                self.move_to(pos_tuple[0], pos_tuple[1])
-                self._last_mouse_pos = pos_tuple
 
         latest_data = self.get_latest_data()
         if latest_data != self._last_latest_data:
@@ -264,38 +289,26 @@ class Popup(QWidget):
                 self._last_latest_data = latest_data
             else:
                 debounce_sec = max(0, int(config.hover_debounce_ms)) / 1000.0
-                if (now - self._last_cursor_move_ts) >= debounce_sec:
-                    # Update popup content once cursor has settled
-                    full_html, content_width = self._calculate_content_and_size_char_count(latest_data)
-                    if full_html is not None and content_width is not None:
-                        margins = self.content_layout.contentsMargins()
-                        border_width = 1
-                        horizontal_padding = margins.left() + margins.right() + (border_width * 2)
-                        vertical_padding = margins.top() + margins.bottom() + (border_width * 2)
-                        max_popup_height = max(50, int(config.max_popup_height))
+                if (time.monotonic() - self._last_cursor_move_ts) >= debounce_sec:
+                    full_html, _ = self._calculate_content_and_size_char_count(latest_data)
+                    if full_html is not None:
+                        target_size = QSize(
+                            max(200, int(config.max_popup_width)),
+                            max(50, int(config.max_popup_height)),
+                        )
+                        if target_size != self._last_size:
+                            self.setFixedSize(target_size)
+                            self._last_size = target_size
 
-                        self.display_label.setUpdatesEnabled(False)
-                        self.display_label.setText(full_html)
-                        if len(full_html) >= 2500 and self._estimate_min_height(full_html) > max_popup_height:
-                            popup_height = max_popup_height
-                        else:
-                            final_height = self.display_label.heightForWidth(content_width)
-                            popup_height = min(final_height + vertical_padding, max_popup_height)
-                        self.display_label.setUpdatesEnabled(True)
-
-                        self.setFixedSize(QSize(content_width + horizontal_padding, popup_height))
-                        self.scroll_area.verticalScrollBar().setValue(0)
-                        with self._scroll_lock:
-                            self._pending_scroll_delta = 0
+                        if full_html != self._last_html:
+                            self.display_label.setUpdatesEnabled(False)
+                            self.display_label.setText(full_html)
+                            self.display_label.setUpdatesEnabled(True)
+                            self._last_html = full_html
+                            self.scroll_area.verticalScrollBar().setValue(0)
+                            with self._scroll_lock:
+                                self._pending_scroll_delta = 0
                     self._last_latest_data = latest_data
-
-        hotkey_active = self.input_loop.is_virtual_hotkey_down() and config.is_enabled
-        if not latest_data or not hotkey_active:
-            self.hide_popup()
-        elif self.is_visible or self._last_latest_data == latest_data:
-            self.show_popup()
-
-        self._apply_pending_scroll()
 
     def _render_kanji_entry(self, entry: KanjiEntry):
         # Colors and sizes from config
@@ -585,17 +598,27 @@ class Popup(QWidget):
         self._restore_focus_on_mac()
 
     def _release_lock_safely(self):
+        if self.is_visible or not self._holds_screen_lock:
+            return
         logger.debug("hide_popup releasing lock...")
-        self.shared_state.screen_lock.release()
+        try:
+            self.shared_state.screen_lock.release()
+        except RuntimeError:
+            pass
+        finally:
+            self._holds_screen_lock = False
         logger.debug("...successfully released lock by hide_popup")
 
     def show_popup(self):
         # logger.debug(f"show_popup triggered while visibility:{self.is_visible}")
         if self.is_visible:
             return
-        logger.debug("show_popup acquiring lock...")
-        self.shared_state.screen_lock.acquire()
-        logger.debug("...successfully acquired lock by show_popup")
+        if not self._holds_screen_lock:
+            logger.debug("show_popup acquiring lock...")
+            if not self.shared_state.screen_lock.acquire(blocking=False):
+                return
+            self._holds_screen_lock = True
+            logger.debug("...successfully acquired lock by show_popup")
 
         self._store_active_window_on_mac()
         mouse_pos = QCursor.pos()
@@ -615,6 +638,9 @@ class Popup(QWidget):
         # By setting is_calibrated to False, the main loop will automatically
         # run _calibrate_empirically() again with the new font settings.
         self.is_calibrated = False
+        self._last_html = None
+        self._last_latest_data = None
+        self._last_size = None
 
     def _store_active_window_on_mac(self):
         """Store the currently active window for focus restoration (macOS only)."""
