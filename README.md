@@ -1,3 +1,37 @@
+# Vibecoded fork with hoshidicts support
+
+this is a personal fork for use on windows with native multi-dictionary support via hoshidicts and a couple other things I wanted
+
+<img width="614" height="398" alt="MeikiForkSS" src="https://github.com/user-attachments/assets/8a1e951f-cf38-4aaa-b6cd-b4e44a472d63" />
+
+
+## what's new in this fork
+
+* **multi-dictionary engine (hoshidicts + built-in jmdict):** import multiple yomitan `.zip` dictionaries via **settings → dictionaries**, powered by a native c++23 hoshidicts worker.
+* **follow cursor scan mode:** continuously scans a configurable box centered on your mouse cursor (`450×350` by default) in addition to fullscreen and fixed-region modes.
+* **pp-ocrv6 manga (local):** integrated local onnx ocr backend based on [PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga).
+* **scrollable & bounded popup:** configurable max popup width and height (`450×400` by default) with mouse-wheel scrolling (`ctrl+wheel` by default), lazy section rendering for huge entries, and a **washi paper** default theme.
+* **japanese-only text filter & pause hotkey:** optional filter to ignore non-japanese ui text under the cursor, plus a configurable global pause/resume shortcut.
+* **performance stuff mostly for multiple dictionaries:** decoupled 60fps cursor tracking, debounced hover/hide transitions, pre-indexed deconjugation, and zero-flicker `mss` screen capture.
+
+### download
+
+download and extract the latest build from releases, then run `meikipop.exe`:
+
+* [latest release](https://github.com/exn251/meikipop/releases)
+
+## license & credits
+
+this project is licensed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE) for details.
+
+* **[rtr46/meikipop](https://github.com/rtr46/meikipop/releases)** — upstream application, ui, ocr framework, and jmdict builder (GPL-3.0)
+* **[Manhhao/hoshidicts](https://github.com/Manhhao/hoshidicts)** — c++23 yomitan dictionary indexing and lookup library (GPL-3.0)
+* **[Yomitan Devs](https://github.com/yomidevs/yomitan)** — japanese deinflection rules and structured-content schema (GPL-3.0-or-later)
+* **[Kellenok/PP-OCRv6_manga](https://huggingface.co/Kellenok/PP-OCRv6_manga)** — manga detection/recognition onnx pipeline and furigana classifier (Apache-2.0)
+
+
+#
+
 # meikipop - universal japanese ocr popup dictionary
 
 instantly look up japanese words anywhere on your screen. meikipop uses optical character recognition (ocr) to read text from websites, games, scanned manga, or even hard-coded video subtitles, giving you effortless dictionary lookups with the press of a key (or even without)!
