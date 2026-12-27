@@ -30,6 +30,9 @@ dependencies = [
     "pyobjc-framework-Cocoa>=10.0; sys_platform == 'darwin'",
     "lxml",
     "platformdirs",
+    "opencv-python-headless>=5.1.0",
+    "pyclipper>=1.4.0",
+    "shapely>=2.2.0",
 ]
 
 [project.scripts]
