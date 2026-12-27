@@ -11,13 +11,29 @@ on:
 jobs:
   build-windows:
     runs-on: windows-latest
+    outputs:
+      artifact_name: meikipop-windows-x64
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: set up msvc
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: build c++ hd_worker.exe
+        run: |
+          cmake -S native/hd_worker -B native/hd_worker/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build native/hd_worker/build --config Release
+          New-Item -ItemType Directory -Force -Path native/bin
+          Copy-Item native/hd_worker/build/Release/hd_worker.exe native/bin/hd_worker.exe
 
       - name: set up python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          python-version: '3.12'
           architecture: 'x64'
 
       - name: install dependencies
@@ -32,7 +48,7 @@ jobs:
           rmdir dist -r -force -ErrorAction SilentlyContinue || true
 
       - name: build with pyinstaller (windows)
-        run: pyinstaller meikipop.win.x64.spec
+        run: pyinstaller --noconfirm --clean meikipop.win.x64.spec
 
       - name: build windows archive
         run: powershell -Command "Compress-Archive -Path dist/meikipop.exe -DestinationPath dist/meikipop.windows.x64.zip"
