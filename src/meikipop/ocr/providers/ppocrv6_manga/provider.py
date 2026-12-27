@@ -169,7 +169,12 @@ class PPOCRv6MangaProvider(OcrProvider):
 
     def _load_furigana_classifier(self):
         clf_filename = 'furigana_clf.npz'
-        clf_path = self.model_dir / clf_filename
+        bundled_clf = Path(__file__).parent / clf_filename
+        if bundled_clf.exists() and bundled_clf.stat().st_size > 0:
+            clf_path = bundled_clf
+            logger.info(f'Using bundled {clf_filename}')
+        else:
+            clf_path = self.model_dir / clf_filename
 
         if not (clf_path.exists() and clf_path.stat().st_size > 0):
             downloaded = False

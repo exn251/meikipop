@@ -25,6 +25,7 @@ a = Analysis(
         ('src/meikipop/ocr/providers/mida_vocr6/vocr_onnx.py', 'meikipop/ocr/providers/mida_vocr6'),
         ('src/meikipop/ocr/providers/ppocrv6_manga/__init__.py', 'meikipop/ocr/providers/ppocrv6_manga'),
         ('src/meikipop/ocr/providers/ppocrv6_manga/provider.py', 'meikipop/ocr/providers/ppocrv6_manga'),
+        ('src/meikipop/ocr/providers/ppocrv6_manga/furigana_clf.npz', 'meikipop/ocr/providers/ppocrv6_manga'),
         ('src/meikipop/ocr/providers/__init__.py', 'meikipop/ocr/providers'),
         ('src/meikipop/resources/icon.ico', 'meikipop/resources'),
         ('src/meikipop/resources/icon.inactive.ico', 'meikipop/resources'),
