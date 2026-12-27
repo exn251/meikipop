@@ -4,7 +4,7 @@
 a = Analysis(
     ['src\\meikipop\\main.py'],
     pathex=[],
-    binaries=[],
+    binaries=[('native/bin/hd_worker.exe', 'native/bin')],
     datas=[
         ('src/meikipop/ocr/providers/glensv2/provider.py', 'meikipop/ocr/providers/glensv2'),
         ('src/meikipop/ocr/providers/glensv2/lens_betterproto.py', 'meikipop/ocr/providers/glensv2'),
@@ -28,7 +28,7 @@ a = Analysis(
         ('src/meikipop/resources/icon.inactive.ico', 'meikipop/resources'),
         ('src/meikipop/scripts/deconjugator.json', 'meikipop/scripts'),
     ],
-    hiddenimports=['meikipop.ocr.providers.glensv2', 'meikipop.ocr.providers.owocr', 'meikipop.ocr.providers.meikiocr', 'meikipop.ocr.providers.screenai', 'meikipop.ocr.providers.mida_vocr6'],
+    hiddenimports=['meikipop.ocr.providers.glensv2', 'meikipop.ocr.providers.owocr', 'meikipop.ocr.providers.meikiocr', 'meikipop.ocr.providers.screenai', 'meikipop.ocr.providers.mida_vocr6', 'meikipop.dictionary.hoshidicts_backend'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
