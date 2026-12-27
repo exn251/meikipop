@@ -35,6 +35,8 @@ class Popup(QWidget):
         self._last_latest_data = None
         self._last_html = None
         self._last_size = None
+        self._lazy_rendered_sections: list[str] = []
+        self._lazy_pending_sections: list[str] = []
         self._holds_screen_lock = False
         self._data_lock = threading.Lock()
         self._pending_scroll_delta = 0
@@ -237,6 +239,19 @@ class Popup(QWidget):
         if delta_y == 0 or not self.is_visible:
             return
         vbar = self.scroll_area.verticalScrollBar()
+        if delta_y > 0 and self._lazy_pending_sections:
+            if vbar.maximum() == 0 or (vbar.value() + delta_y) >= vbar.maximum() * 0.60:
+                for _ in range(2):
+                    if not self._lazy_pending_sections:
+                        break
+                    self._lazy_rendered_sections.append(self._lazy_pending_sections.pop(0))
+                full_html = "".join(self._lazy_rendered_sections)
+                self._last_html = full_html
+                self.display_label.setUpdatesEnabled(False)
+                self.display_label.setText(full_html)
+                self.display_label.setUpdatesEnabled(True)
+                vbar.setValue(vbar.value() + delta_y)
+                return
         new_value = max(vbar.minimum(), min(vbar.maximum(), vbar.value() + delta_y))
         vbar.setValue(new_value)
 
@@ -296,11 +311,25 @@ class Popup(QWidget):
             if not latest_data:
                 # Apply empty/None promptly without blocking hiding
                 self._last_latest_data = latest_data
+                self._lazy_rendered_sections = []
+                self._lazy_pending_sections = []
             else:
                 debounce_sec = max(0, int(config.hover_debounce_ms)) / 1000.0
                 if (time.monotonic() - self._last_cursor_move_ts) >= debounce_sec:
-                    full_html, _ = self._calculate_content_and_size_char_count(latest_data)
-                    if full_html is not None:
+                    sections, _ = self._calculate_content_sections(latest_data)
+                    if sections:
+                        initial_sections = []
+                        remaining_sections = []
+                        cumulative_chars = 0
+                        for idx, section in enumerate(sections):
+                            initial_sections.append(section)
+                            cumulative_chars += section[1]
+                            if cumulative_chars >= 700:
+                                remaining_sections = sections[idx + 1:]
+                                break
+                        self._lazy_rendered_sections = [s[0] for s in initial_sections]
+                        self._lazy_pending_sections = [s[0] for s in remaining_sections]
+                        full_html = "".join(self._lazy_rendered_sections)
                         target_size = QSize(
                             max(200, int(config.max_popup_width)),
                             max(50, int(config.max_popup_height)),
@@ -372,17 +401,20 @@ class Popup(QWidget):
         </div>
         """
 
-    def _calculate_content_and_size_char_count(self, entries: Optional[List[DictionaryEntry]]) -> tuple[
-        Optional[str], Optional[int]]:
+    @staticmethod
+    def _plain_char_count(html_chunk: str) -> int:
+        return len(html.unescape(_HTML_TAG_RE.sub('', html_chunk)))
+
+    def _calculate_content_sections(self, entries: Optional[List[DictionaryEntry]]) -> tuple[
+        Optional[list[tuple[str, int]]], Optional[int]]:
         if not self.is_calibrated: return None, None
         if not entries: return None, None
 
-        all_html_parts = []
+        sections: list[tuple[str, int]] = []
         max_ratio = 0.0
 
         for i, entry in enumerate(entries):
-            if i > 0:
-                all_html_parts.append('<hr style="margin-top: 0px; margin-bottom: 0px;">')
+            hr_html = '<hr style="margin-top: 0px; margin-bottom: 0px;">' if i > 0 else ''
 
             if isinstance(entry, KanjiEntry):
                 header_definition = ', '.join(
@@ -392,7 +424,8 @@ class Popup(QWidget):
 
                 max_ratio = max(max_ratio, 0.7)
 
-                all_html_parts.append(self._render_kanji_entry(entry))
+                kanji_html = f"{hr_html}{self._render_kanji_entry(entry)}"
+                sections.append((kanji_html, self._plain_char_count(kanji_html)))
                 continue
 
             header_text_calc = entry.written_form
@@ -409,8 +442,7 @@ class Popup(QWidget):
                     header_html += f' <span style="color:{self._fg_color_80}; font-size:{config.font_size_definitions - 2}px;">({deconj_str})</span>'
             if config.show_frequency and entry.freq < 999_999:
                 header_html += f' <span style="color:{self._fg_color_60}; font-size:{config.font_size_definitions - 2}px;">#{entry.freq}</span>'
-            def_text_parts_calc = []
-            def_text_parts_html = []
+            entry_def_parts_calc = []
 
             # Group consecutive/same-dict senses in order of appearance
             dict_groups = []
@@ -427,16 +459,17 @@ class Popup(QWidget):
                 or (len(dict_groups) == 1 and dict_groups[0][0] != MAIN_DICT_NAME)
             )
 
+            group_htmls = []
             for g_idx, (d_name, group_senses) in enumerate(dict_groups):
+                group_parts_html = []
+                group_parts_calc = []
+                header_line = None
                 if show_dict_headers:
                     escaped_name = html.escape(d_name)
                     label_text = f"{d_name}:"
                     header_line = f'<b>{escaped_name}:</b>'
-                    if g_idx > 0 and config.compact_mode:
-                        def_text_parts_html.append(f'<br>{header_line}')
-                    else:
-                        def_text_parts_html.append(header_line)
-                    def_text_parts_calc.append(label_text)
+                    group_parts_html.append(header_line)
+                    group_parts_calc.append(label_text)
 
                 total_gloss_count = sum(len(s.get('glosses', [])) for s in group_senses)
                 is_non_main = (d_name != MAIN_DICT_NAME)
@@ -466,53 +499,60 @@ class Popup(QWidget):
                         sense_html += f'<span style="color:{self._fg_color_70}; font-size:{config.font_size_definitions - 2}px;">{html.escape(tags_str)}</span> '
                     if "\n" in glosses_str:
                         for line in glosses_str.split("\n"):
-                            def_text_parts_calc.append(line)
+                            group_parts_calc.append(line)
                     else:
                         sense_calc += glosses_str
-                        def_text_parts_calc.append(sense_calc)
+                        group_parts_calc.append(sense_calc)
                     sense_html += glosses_html
-                    def_text_parts_html.append(sense_html)
+                    group_parts_html.append(sense_html)
+
+                if config.compact_mode and not show_dict_headers:
+                    group_html = "; ".join(group_parts_html)
+                elif config.compact_mode and show_dict_headers:
+                    # Keep senses compact on lines under each bold dict sub-header
+                    if len(group_parts_html) > 1:
+                        group_html = f"{header_line} {'; '.join(group_parts_html[1:])}"
+                    else:
+                        group_html = header_line
+                else:
+                    group_html = "<br>".join(group_parts_html)
+                group_htmls.append(group_html)
+                entry_def_parts_calc.extend(group_parts_calc)
 
             if config.compact_mode and not show_dict_headers:
-                separator = "; "
-                full_def_text_html = separator.join(def_text_parts_html)
-                def_ratio = len(separator.join(def_text_parts_calc)) / self.def_chars_per_line
+                def_ratio = len("; ".join(entry_def_parts_calc)) / self.def_chars_per_line
                 max_ratio = max(max_ratio, def_ratio)
-            elif config.compact_mode and show_dict_headers:
-                # Keep senses compact on lines under each bold dict sub-header
-                full_lines = []
-                cur_line = []
-                for part_html in def_text_parts_html:
-                    if part_html.startswith('<b>') and part_html.endswith(':</b>') or part_html.startswith('<br><b>'):
-                        if cur_line:
-                            full_lines.append("; ".join(cur_line))
-                            cur_line = []
-                        full_lines.append(part_html)
-                    else:
-                        cur_line.append(part_html)
-                if cur_line:
-                    full_lines.append("; ".join(cur_line))
-                full_def_text_html = " ".join(full_lines).replace(" <br>", "<br>")
-                for def_text_calc in def_text_parts_calc:
-                    def_ratio = len(def_text_calc) / self.def_chars_per_line
-                    max_ratio = max(max_ratio, def_ratio)
             else:
-                separator = "<br>"
-                full_def_text_html = separator.join(def_text_parts_html)
-                for def_text_calc in def_text_parts_calc:
+                for def_text_calc in entry_def_parts_calc:
                     def_ratio = len(def_text_calc) / self.def_chars_per_line
                     max_ratio = max(max_ratio, def_ratio)
 
-            definitions_html_final = f'{" " if (config.compact_mode and not show_dict_headers) else "<br>"}<span style="font-size:{config.font_size_definitions}px;">{full_def_text_html}</span>'
-            all_html_parts.append(f"{header_html}{definitions_html_final}")
+            definitions_separator = " " if (config.compact_mode and not show_dict_headers) else "<br>"
+            first_section = (
+                f'{hr_html}{header_html}{definitions_separator}'
+                f'<span style="font-size:{config.font_size_definitions}px;">{group_htmls[0]}</span>'
+            )
+            sections.append((first_section, self._plain_char_count(first_section)))
+            for subsequent_dict_html in group_htmls[1:]:
+                section = (
+                    f'<span style="font-size:{config.font_size_definitions}px;">'
+                    f'<br>{subsequent_dict_html}</span>'
+                )
+                sections.append((section, self._plain_char_count(section)))
 
         min_content_width = min(200, self.max_content_width)
         optimal_content_width = self.max_content_width * min(1.0, max_ratio)
         optimal_content_width = max(min_content_width, min(self.max_content_width, optimal_content_width))
         content_width = int(optimal_content_width)
 
-        full_html = "".join(all_html_parts)
-        return full_html, content_width
+        return sections, content_width
+
+    def _calculate_content_and_size_char_count(self, entries: Optional[List[DictionaryEntry]]) -> tuple[
+        Optional[str], Optional[int]]:
+        sections, content_width = self._calculate_content_sections(entries)
+        if not sections:
+            return None, None
+        return "".join(section[0] for section in sections), content_width
 
     def move_to(self, x, y):
         cursor_point = QPoint(x, y)
