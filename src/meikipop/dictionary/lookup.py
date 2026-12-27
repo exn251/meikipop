@@ -314,7 +314,8 @@ def parse_yomitan_glossary_item(item: Any) -> List[str]:
             try:
                 parsed = json.loads(stripped)
             except (json.JSONDecodeError, ValueError):
-                return []
+                cleaned = _clean_multiline_text(stripped)
+                return [cleaned] if cleaned else []
             return parse_yomitan_glossary_item(parsed)
         cleaned = _clean_multiline_text(stripped)
         return [cleaned] if cleaned else []
