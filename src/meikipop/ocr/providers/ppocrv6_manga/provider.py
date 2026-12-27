@@ -108,8 +108,9 @@ class PPOCRv6MangaProvider(OcrProvider):
 
             self._load_models()
         except Exception as e:
-            logger.warning(f'Error initializing PP-OCRv6 Manga: {e}. PP-OCRv6 Manga will not work!')
-            return
+            logger.error(f'Error initializing PP-OCRv6 Manga: {e}', exc_info=True)
+            self.available = False
+            raise
 
         self.available = True
         logger.info('PP-OCRv6 Manga ready')
@@ -208,7 +209,8 @@ class PPOCRv6MangaProvider(OcrProvider):
 
         if clf_path.exists() and clf_path.stat().st_size > 0:
             try:
-                self.furi_clf = dict(np.load(str(clf_path)))
+                with np.load(str(clf_path)) as npz:
+                    self.furi_clf = {k: npz[k] for k in npz.files}
                 logger.info('Loaded furigana classifier for PP-OCRv6 Manga')
             except Exception as e:
                 logger.warning(f'Could not parse furigana_clf.npz ({e}), using heuristic fallback')
@@ -231,6 +233,8 @@ class PPOCRv6MangaProvider(OcrProvider):
         sess_opts.intra_op_num_threads = min(4, os.cpu_count() or 4)
         sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         sess_opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        sess_opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        sess_opts.add_session_config_entry("session.inter_op.allow_spinning", "0")
 
         try:
             self.sess_det = ort.InferenceSession(self.det_path, sess_options=sess_opts, providers=providers)
@@ -245,6 +249,8 @@ class PPOCRv6MangaProvider(OcrProvider):
             logger.warning(f'PP-OCRv6 Manga recognizer fallback to CPU ({e})')
             cpu_opts = ort.SessionOptions()
             cpu_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+            cpu_opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+            cpu_opts.add_session_config_entry("session.inter_op.allow_spinning", "0")
             self.sess_rec = ort.InferenceSession(self.rec_path, sess_options=cpu_opts, providers=['CPUExecutionProvider'])
         self.rec_is_fp16 = 'float16' in self.sess_rec.get_inputs()[0].type
 
