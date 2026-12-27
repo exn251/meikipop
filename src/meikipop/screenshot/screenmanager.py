@@ -29,7 +29,10 @@ class ScreenManager(threading.Thread):
         self.last_mouse_pos = None
         self.input_loop = input_loop
         self._sct = None
-        if config.scan_region == "region":
+        self._cursor_mode = False
+        if config.scan_region == "cursor":
+            self.set_scan_cursor()
+        elif config.scan_region == "region":
             self.set_scan_region()
         else:
             try:
@@ -83,6 +86,13 @@ class ScreenManager(threading.Thread):
                     self.last_screenshot = screenshot
                     self.last_mouse_pos = self.input_loop.get_mouse_pos()
                     img = Image.frombytes("RGB", screenshot.size, screenshot.bgra, "raw", "BGRX")
+                    if self.monitor:
+                        img.info["scan_geometry"] = (
+                            self.monitor["left"],
+                            self.monitor["top"],
+                            self.monitor["width"],
+                            self.monitor["height"],
+                        )
                     self.shared_state.ocr_queue.put(img)
                     self.last_ocr_put_time = time.perf_counter()
                 except:
@@ -107,13 +117,39 @@ class ScreenManager(threading.Thread):
             finally:
                 self._sct = None
 
+    def _compute_cursor_monitor(self):
+        sct = self._get_sct()
+        mx, my = self.input_loop.get_mouse_pos()
+        mon = None
+        for m in sct.monitors[1:]:
+            if m["left"] <= mx < m["left"] + m["width"] and m["top"] <= my < m["top"] + m["height"]:
+                mon = m
+                break
+        if mon is None:
+            mon = sct.monitors[0]
+        w = min(config.cursor_scan_width, mon["width"])
+        h = min(config.cursor_scan_height, mon["height"])
+        left = int(mx - w / 2)
+        top = int(my - h / 2)
+        left = max(mon["left"], min(left, mon["left"] + mon["width"] - w))
+        top = max(mon["top"], min(top, mon["top"] + mon["height"] - h))
+        return {"left": left, "top": top, "width": w, "height": h}
+
     def take_screenshot(self):
+        if self._cursor_mode:
+            self.monitor = self._compute_cursor_monitor()
         return self._get_sct().grab(self.monitor)
+
+    def set_scan_cursor(self):
+        logger.info("Set scan area to follow cursor.")
+        self._cursor_mode = True
+        self.monitor = self._compute_cursor_monitor()
 
     def set_scan_region(self):
         scan_rect = RegionSelector.get_region()
         if scan_rect:
             logger.info(f"Set scan area to region {scan_rect}")
+            self._cursor_mode = False
             self.monitor = {"top": scan_rect.y(), "left": scan_rect.x(), "width": scan_rect.width(),
                             "height": scan_rect.height()}
             return True
@@ -126,6 +162,7 @@ class ScreenManager(threading.Thread):
         with mss.mss() as sct:
             if screen_index < len(sct.monitors):
                 logger.info(f"Set scan area to screen {screen_index}")
+                self._cursor_mode = False
                 self.monitor = sct.monitors[screen_index]
             else:
                 logger.error(f"Cannot set scan screen: index {screen_index} is out of bounds.")

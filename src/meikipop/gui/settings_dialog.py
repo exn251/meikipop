@@ -347,6 +347,18 @@ class SettingsDialog(QDialog):
         self.max_lookup_spin.setValue(config.max_lookup_length)
         core_layout.addRow("Max Lookup Length:", self.max_lookup_spin)
 
+        self.cursor_scan_width_spin = QSpinBox()
+        self.cursor_scan_width_spin.setRange(100, 2000)
+        self.cursor_scan_width_spin.setSingleStep(25)
+        self.cursor_scan_width_spin.setValue(config.cursor_scan_width)
+        core_layout.addRow("Cursor Scan Box Width (px):", self.cursor_scan_width_spin)
+
+        self.cursor_scan_height_spin = QSpinBox()
+        self.cursor_scan_height_spin.setRange(100, 2000)
+        self.cursor_scan_height_spin.setSingleStep(25)
+        self.cursor_scan_height_spin.setValue(config.cursor_scan_height)
+        core_layout.addRow("Cursor Scan Box Height (px):", self.cursor_scan_height_spin)
+
         self.japanese_only_check = QCheckBox()
         self.japanese_only_check.setChecked(config.japanese_only)
         core_layout.addRow("Only Scan Japanese Text:", self.japanese_only_check)
@@ -900,6 +912,8 @@ class SettingsDialog(QDialog):
         config.pause_hotkey = self.pause_hotkey_recorder.get_hotkey()
         config.glens_low_bandwidth = self.glens_compression_check.isChecked()
         config.max_lookup_length = self.max_lookup_spin.value()
+        config.cursor_scan_width = self.cursor_scan_width_spin.value()
+        config.cursor_scan_height = self.cursor_scan_height_spin.value()
         config.japanese_only = self.japanese_only_check.isChecked()
         config.auto_scan_mode = self.auto_scan_check.isChecked()
         config.auto_scan_interval_seconds = self.auto_scan_interval_spin.value()

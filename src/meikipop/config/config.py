@@ -51,6 +51,8 @@ class Config:
             'scroll_hotkey': 'ctrl+wheel',
             'pause_hotkey': '',
             'scan_region': 'region',
+            'cursor_scan_width': 450,
+            'cursor_scan_height': 350,
             'max_lookup_length': 25,
             'glens_low_bandwidth': False,
             'ocr_provider': 'meikiocr (local)',

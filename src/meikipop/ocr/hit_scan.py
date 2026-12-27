@@ -56,12 +56,28 @@ class HitScanner(threading.Thread):
                 logger.exception("An unexpected error occurred in the hit scan loop. Continuing...")
         logger.debug("HitScanner thread stopped.")
 
-    def hit_scan(self, paragraphs: List[Paragraph]):
-        if not paragraphs:
+    def hit_scan(self, ocr_payload):
+        if not ocr_payload:
+            self.last_ocr_result = None
             return None
 
+        if isinstance(ocr_payload, tuple) and len(ocr_payload) == 2:
+            paragraphs, scan_geometry = ocr_payload
+        else:
+            paragraphs, scan_geometry = ocr_payload, None
+
+        if not paragraphs:
+            self.last_ocr_result = None
+            return None
+
+        self.last_ocr_result = (paragraphs, scan_geometry)
+
         mouse_x, mouse_y = magpie_manager.transform_raw_to_visual(self.input_loop.get_mouse_pos(), 1)
-        mouse_off_x, mouse_off_y, img_w, img_h = self.screen_manager.get_scan_geometry()
+        mouse_off_x, mouse_off_y, img_w, img_h = (
+            scan_geometry if scan_geometry is not None else self.screen_manager.get_scan_geometry()
+        )
+        if img_w <= 0 or img_h <= 0:
+            return None
         relative_x = mouse_x - mouse_off_x
         relative_y = mouse_y - mouse_off_y
         norm_x, norm_y = relative_x / img_w, relative_y / img_h

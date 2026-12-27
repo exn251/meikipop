@@ -88,6 +88,12 @@ class TrayIcon(QSystemTrayIcon):
         self.scan_area_action_group.addAction(region_action)
         self.scan_area_actions.append(region_action)
 
+        cursor_action = scan_area_menu.addAction("Follow Cursor")
+        cursor_action.setCheckable(True)
+        cursor_action.setData('cursor')
+        self.scan_area_action_group.addAction(cursor_action)
+        self.scan_area_actions.append(cursor_action)
+
         for i, res in enumerate(self.screen_manager.get_screens()):
             action = scan_area_menu.addAction(f"Screen {i} ({res['width']}x{res['height']})")
             action.setCheckable(True)
@@ -164,6 +170,14 @@ class TrayIcon(QSystemTrayIcon):
                     config.save()
             else:
                 self.update_scan_area_check()
+        elif selected_id == 'cursor':
+            self.screen_manager.set_scan_cursor()
+            if config.scan_region != 'cursor':
+                config.scan_region = 'cursor'
+                config.save()
+            if config.auto_scan_mode:
+                self.screen_manager.force_screenshot_trigger()
+                self.screen_manager.shared_state.screenshot_trigger_event.set()
         else:  # It's a screen index
             index = int(selected_id)
             if str(index) != config.scan_region:

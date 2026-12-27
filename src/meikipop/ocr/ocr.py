@@ -38,12 +38,13 @@ class OcrProcessor(threading.Thread):
                 logger.debug("OCR: Triggered!")
 
                 start_time = time.perf_counter()
+                scan_geometry = getattr(screenshot, "info", {}).get("scan_geometry") if screenshot is not None else None
                 ocr_result = self.ocr_backend.scan(screenshot)
                 logger.info(
                     f"{self.ocr_backend.NAME} found {len(ocr_result) if ocr_result else 0} paragraphs in {(time.perf_counter() - start_time):.3f}s.")
                 # todo keep last ocr result?
 
-                self.shared_state.hit_scan_queue.put(ocr_result)
+                self.shared_state.hit_scan_queue.put((ocr_result, scan_geometry))
             except:
                 logger.exception("An unexpected error occurred in the ocr loop. Continuing...")
             finally:
