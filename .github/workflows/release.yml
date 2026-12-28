@@ -3,6 +3,11 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v2.1.2-fork.2). Leave empty to only upload artifact.'
+        required: false
+        type: string
   push:
     tags:
       - 'v*'
@@ -13,7 +18,7 @@ jobs:
 
   release:
     needs: [ build-windows ]
-    if: startsWith(github.ref, 'refs/tags/')
+    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -25,9 +30,9 @@ jobs:
       - name: create release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name }}
-          name: meikipop ${{ github.ref_name }}
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: meikipop ${{ inputs.tag || github.ref_name }}
           generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-rc') }}
+          prerelease: ${{ contains(inputs.tag || github.ref_name, '-rc') }}
           files: |
             artifacts/*/*.zip
