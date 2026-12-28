@@ -40,7 +40,13 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e .
+          pip uninstall -y onnxruntime
+          pip install --force-reinstall --no-deps onnxruntime-directml
           pip install pyinstaller
+
+      - name: verify directml onnx runtime
+        run: |
+          python -c "import onnxruntime as ort; from onnxruntime.capi import build_and_package_info as bpi; print(bpi.package_name, ort.__version__, ort.get_available_providers()); assert bpi.package_name == 'onnxruntime-directml' and 'DmlExecutionProvider' in ort.get_available_providers()"
 
       - name: clean previous builds
         run: |
