@@ -359,6 +359,34 @@ class SettingsDialog(QDialog):
         self.cursor_scan_height_spin.setValue(config.cursor_scan_height)
         core_layout.addRow("Cursor Scan Box Height (px):", self.cursor_scan_height_spin)
 
+        self.cursor_scan_anchor_combo = QComboBox()
+        self.cursor_anchor_map = {
+            "Center": "center",
+            "Top-Right (Vertical / Manga)": "top_right",
+            "Top-Left (Horizontal)": "top_left",
+        }
+        self.cursor_scan_anchor_combo.addItems(list(self.cursor_anchor_map.keys()))
+        current_anchor = str(getattr(config, "cursor_scan_anchor", "center")).strip().lower()
+        current_anchor_name = next(
+            (k for k, v in self.cursor_anchor_map.items() if v == current_anchor), "Center"
+        )
+        self.cursor_scan_anchor_combo.setCurrentText(current_anchor_name)
+        self.cursor_scan_anchor_combo.currentTextChanged.connect(self._update_cursor_anchor_state)
+        self._set_expanding(self.cursor_scan_anchor_combo)
+        core_layout.addRow("Cursor Scan Anchor:", self.cursor_scan_anchor_combo)
+
+        self.cursor_scan_margin_label = QLabel("Cursor Anchor Margin:")
+        self.cursor_scan_margin_spin = QSpinBox()
+        self.cursor_scan_margin_spin.setRange(0, 200)
+        self.cursor_scan_margin_spin.setSingleStep(5)
+        self.cursor_scan_margin_spin.setValue(max(0, int(getattr(config, "cursor_scan_margin", 40))))
+        self.cursor_scan_margin_spin.setSuffix(" px")
+        self.cursor_scan_margin_spin.setToolTip(
+            "Keeps the character under the cursor and a small buffer inside the crop boundary.\n"
+            "Used by Top-Right and Top-Left anchors."
+        )
+        core_layout.addRow(self.cursor_scan_margin_label, self.cursor_scan_margin_spin)
+
         self.japanese_only_check = QCheckBox()
         self.japanese_only_check.setChecked(config.japanese_only)
         core_layout.addRow("Only Scan Japanese Text:", self.japanese_only_check)
@@ -664,6 +692,7 @@ class SettingsDialog(QDialog):
         # Initialize UI States
         self._update_color_buttons()
         self._update_auto_scan_state(self.auto_scan_check.isChecked())
+        self._update_cursor_anchor_state(self.cursor_scan_anchor_combo.currentText())
         self._update_glens_state(self.ocr_provider_combo.currentText())
         self._update_kanji_options_state(self.show_kanji_check.isChecked())
 
@@ -705,6 +734,12 @@ class SettingsDialog(QDialog):
         self.auto_scan_interval_spin_label.setEnabled(is_checked)
         self.auto_scan_no_hotkey_check_label.setEnabled(is_checked)
         self.auto_scan_mouse_move_check_label.setEnabled(is_checked)
+
+    def _update_cursor_anchor_state(self, current_anchor):
+        """Disables the margin spinbox when the Center anchor is selected."""
+        is_center = self.cursor_anchor_map.get(current_anchor, "center") == "center"
+        self.cursor_scan_margin_spin.setEnabled(not is_center)
+        self.cursor_scan_margin_label.setEnabled(not is_center)
 
     def _update_glens_state(self, current_provider):
         """Grays out Google Lens options if another provider is selected."""
@@ -914,6 +949,9 @@ class SettingsDialog(QDialog):
         config.max_lookup_length = self.max_lookup_spin.value()
         config.cursor_scan_width = self.cursor_scan_width_spin.value()
         config.cursor_scan_height = self.cursor_scan_height_spin.value()
+        selected_anchor = self.cursor_scan_anchor_combo.currentText()
+        config.cursor_scan_anchor = self.cursor_anchor_map.get(selected_anchor, "center")
+        config.cursor_scan_margin = self.cursor_scan_margin_spin.value()
         config.japanese_only = self.japanese_only_check.isChecked()
         config.auto_scan_mode = self.auto_scan_check.isChecked()
         config.auto_scan_interval_seconds = self.auto_scan_interval_spin.value()

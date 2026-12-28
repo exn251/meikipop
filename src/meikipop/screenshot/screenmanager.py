@@ -129,8 +129,17 @@ class ScreenManager(threading.Thread):
             mon = sct.monitors[0]
         w = min(config.cursor_scan_width, mon["width"])
         h = min(config.cursor_scan_height, mon["height"])
-        left = int(mx - w / 2)
-        top = int(my - h / 2)
+        anchor = str(getattr(config, "cursor_scan_anchor", "center")).strip().lower()
+        margin = max(0, int(getattr(config, "cursor_scan_margin", 40)))
+        if anchor == "top_right":
+            left = int(mx - w + min(margin, w // 2))
+            top = int(my - min(margin, h // 2))
+        elif anchor == "top_left":
+            left = int(mx - min(margin, w // 2))
+            top = int(my - min(margin, h // 2))
+        else:
+            left = int(mx - w / 2)
+            top = int(my - h / 2)
         left = max(mon["left"], min(left, mon["left"] + mon["width"] - w))
         top = max(mon["top"], min(top, mon["top"] + mon["height"] - h))
         return {"left": left, "top": top, "width": w, "height": h}

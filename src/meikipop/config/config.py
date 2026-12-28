@@ -53,6 +53,8 @@ class Config:
             'scan_region': 'cursor',
             'cursor_scan_width': 450,
             'cursor_scan_height': 350,
+            'cursor_scan_anchor': 'center',
+            'cursor_scan_margin': 40,
             'max_lookup_length': 25,
             'glens_low_bandwidth': False,
             'ocr_provider': 'Chrome Screen AI (local)',
