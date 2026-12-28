@@ -73,7 +73,7 @@ class PPOCRv6MangaProvider(OcrProvider):
         self.filter_furigana = config.get('filter_furigana', True)
         self.check_visual_barriers = config.get('check_visual_barriers', True)
         self.gpu = config.get('gpu', True)
-        self.det_model = config.get('det_model', 'tiny')
+        self.det_model = config.get('det_model', 'medium')
         self.use_fp16_rec = config.get('use_fp16_rec', True)
         self.rec_batch_size = max(1, int(config.get('rec_batch_size', 8)))
 
@@ -90,10 +90,7 @@ class PPOCRv6MangaProvider(OcrProvider):
             self._load_furigana_classifier()
 
             if self.det_model == 'tiny':
-                try:
-                    self.det_path = self._resolve_or_download('det/manga_det_fp16.onnx')
-                except Exception:
-                    self.det_path = self._resolve_or_download('det/manga_det.onnx')
+                self.det_path = self._resolve_or_download('det/manga_det.onnx')
             else:
                 self.det_path = self._resolve_or_download('det/medium/manga_det_medium_exp.onnx', revision='exp')
 
@@ -233,6 +230,7 @@ class PPOCRv6MangaProvider(OcrProvider):
         sess_opts.intra_op_num_threads = min(4, os.cpu_count() or 4)
         sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         sess_opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+        sess_opts.enable_mem_pattern = False
         sess_opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
         sess_opts.add_session_config_entry("session.inter_op.allow_spinning", "0")
 

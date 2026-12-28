@@ -1,10 +1,19 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+from PyInstaller.utils.hooks import collect_dynamic_libs
+
+
+binaries = [('native/bin/hd_worker.exe', 'native/bin')]
+_seen_binaries = set(binaries)
+for _entry in collect_dynamic_libs('onnxruntime'):
+    if _entry not in _seen_binaries:
+        binaries.append(_entry)
+        _seen_binaries.add(_entry)
 
 a = Analysis(
     ['src\\meikipop\\main.py'],
     pathex=[],
-    binaries=[('native/bin/hd_worker.exe', 'native/bin')],
+    binaries=binaries,
     datas=[
         ('src/meikipop/ocr/providers/glensv2/provider.py', 'meikipop/ocr/providers/glensv2'),
         ('src/meikipop/ocr/providers/glensv2/lens_betterproto.py', 'meikipop/ocr/providers/glensv2'),
